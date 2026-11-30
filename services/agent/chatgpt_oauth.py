@@ -74,6 +74,7 @@ from typing import Any, Protocol
 import httpx
 
 from services.agent import litellm_loader
+from utils.instance_paths import get_instance_root
 from utils.logging import get_logger
 from utils.real_threading import Event, Lock, Thread, join
 from utils.runtime import original as _original_module
@@ -140,12 +141,10 @@ LOGIN_CANCELLED = "cancelled"
 
 TERMINAL_LOGIN_STATES = frozenset({LOGIN_AUTHORISED, LOGIN_EXPIRED, LOGIN_FAILED, LOGIN_CANCELLED})
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
 #: Where the token file goes. `db/` is where this project already keeps its own
 #: state, it is the directory Docker mounts as a volume, and it is emphatically
 #: not a tilde folder in the source tree.
-DEFAULT_TOKEN_DIR = PROJECT_ROOT / "db" / "chatgpt_oauth"
+DEFAULT_TOKEN_DIR = get_instance_root() / "db" / "chatgpt_oauth"
 
 #: Pinned rather than left to LiteLLM's default, so the name this module reads
 #: and the name LiteLLM writes cannot drift apart through an environment

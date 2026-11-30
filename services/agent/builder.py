@@ -66,6 +66,7 @@ from services.agent.providers import (
 )
 from services.agent.tools import ToolContext
 from utils.logging import get_logger
+from utils.instance_paths import get_instance_root
 from utils.real_threading import Lock
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
@@ -98,13 +99,11 @@ __all__ = [
     "tool_factory",
 ]
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
 #: Agno's own store, in its own file. Not ``openalgo.db``: this database is
 #: written by a library on its own schema, and a paused confirmation living in
 #: the same file as the broker session buys nothing and risks a lock held by one
 #: feature stalling the other.
-SESSION_DB_PATH = PROJECT_ROOT / "db" / "agent.db"
+SESSION_DB_PATH = get_instance_root() / "db" / "agent.db"
 
 #: Stable agno agent id, so rows written by different runs belong to one agent
 #: rather than to a new one per request.

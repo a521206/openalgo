@@ -52,19 +52,21 @@ from cachetools import TTLCache
 
 from utils import real_threading
 from utils.constants import VALID_EXCHANGES, VALID_PRODUCT_TYPES
+from utils.instance_paths import get_instance_root
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 # services/agent/settings.py -> services/agent -> services -> repository root.
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+INSTANCE_ROOT = get_instance_root()
 
 # Presence of this file halts every mutating agent tool. The switch has two
 # forms because they fail differently: the `kill_switch` row is what the UI
 # toggles, and this file is what an operator can `touch` when the UI is
 # unreachable, the database is locked, or the process is wedged. Either one
 # engages it.
-DEFAULT_KILL_SWITCH_FILE = str(PROJECT_ROOT / "agent_kill_switch")
+DEFAULT_KILL_SWITCH_FILE = str(INSTANCE_ROOT / "agent_kill_switch")
 
 # Index exchanges are quote-only, so they are not offered as order destinations.
 TRADABLE_EXCHANGES: frozenset[str] = frozenset(
@@ -298,7 +300,7 @@ class RiskLimits:
         """
         path = Path(self.kill_switch_file).expanduser()
         if not path.is_absolute():
-            path = PROJECT_ROOT / path
+            path = INSTANCE_ROOT / path
         return path
 
     def as_dict(self) -> dict[str, Any]:
@@ -559,7 +561,14 @@ def invalidate_cache() -> None:
 def _typed(values: Mapping[str, Any], key: str) -> Any:
     """Return one setting in its typed form, tolerating a corrupt row."""
     field = _SPEC[key]
-    return _parse(key, field, values.get(key), strict=False)
+    raw = values.get(key)
+    if (
+        key == KEY_KILL_SWITCH_FILE
+        and INSTANCE_ROOT != PROJECT_ROOT
+        and raw == str(PROJECT_ROOT / "agent_kill_switch")
+    ):
+        raw = DEFAULT_KILL_SWITCH_FILE
+    return _parse(key, field, raw, strict=False)
 
 
 def get_setting_defaults() -> dict[str, Any]:

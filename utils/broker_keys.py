@@ -298,7 +298,10 @@ def default_redirect_url(broker):
 
 
 def env_file_path():
-    """The .env file this install reads. A function so tests can point it elsewhere."""
+    """The .env file configured for this service, or this checkout's default."""
+    configured_path = os.getenv("OPENALGO_ENV_FILE")
+    if configured_path:
+        return Path(configured_path).expanduser()
     return PROJECT_ROOT / ".env"
 
 
