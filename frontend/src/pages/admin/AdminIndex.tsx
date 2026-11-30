@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowRight,
   Bot,
+  BriefcaseBusiness,
   Calendar,
   Clock,
   Gauge,
@@ -37,6 +38,14 @@ export default function AdminIndex() {
   }, [])
 
   const adminCards = [
+    {
+      title: 'Broker Configuration',
+      description: 'Manage broker credentials and connection settings',
+      icon: BriefcaseBusiness,
+      href: '/broker/config',
+      countLabel: 'broker setup',
+      color: 'bg-emerald-500',
+    },
     {
       title: 'Freeze Quantity',
       description: 'Manage F&O freeze quantity limits for order splitting',
