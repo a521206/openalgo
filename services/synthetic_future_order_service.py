@@ -162,6 +162,15 @@ def enter_synthetic_future(data: dict, api_key: str):
         "results": results,
     }
     if response_data["status"] == "success":
+        successful_legs = {item["option_type"]: item for item in results}
+        response_data.update(
+            {
+                "call_symbol": successful_legs["CE"]["symbol"],
+                "call_exchange": successful_legs["CE"]["exchange"],
+                "put_symbol": successful_legs["PE"]["symbol"],
+                "put_exchange": successful_legs["PE"]["exchange"],
+            }
+        )
         return True, response_data, 200
 
     if first_result is not None:

@@ -135,6 +135,10 @@ def test_entry_places_inverse_offsets_at_same_strike(monkeypatch):
     assert calls[1]["underlying_ltp"] == 25910.05
     assert [leg["offset"] for leg in calls] == ["ITM1", "OTM1"]
     assert response["status"] == "success"
+    assert response["call_symbol"] == "NIFTY25NOV2525900CE"
+    assert response["call_exchange"] == "NFO"
+    assert response["put_symbol"] == "NIFTY25NOV2525900PE"
+    assert response["put_exchange"] == "NFO"
 
 
 def test_first_leg_failure_skips_second_leg(monkeypatch):
@@ -168,6 +172,7 @@ def test_first_leg_failure_skips_second_leg(monkeypatch):
     assert len(calls) == 1
     assert [result["status"] for result in response["results"]] == ["error", "skipped"]
     assert response["square_off_status"] == "not_required"
+    assert not {"call_symbol", "call_exchange", "put_symbol", "put_exchange"} & response.keys()
 
 
 def test_second_leg_failure_attempts_to_square_off_first(monkeypatch):
@@ -218,6 +223,7 @@ def test_second_leg_failure_attempts_to_square_off_first(monkeypatch):
     assert success is False
     assert response["results"][1]["message"] == "second leg rejected"
     assert response["square_off_status"] == "success"
+    assert not {"call_symbol", "call_exchange", "put_symbol", "put_exchange"} & response.keys()
     assert square_off["orders"] == [
         {
             "symbol": "NIFTY25NOV2525900CE",
@@ -235,7 +241,11 @@ def test_short_entry_buys_put_before_selling_call(monkeypatch):
 
     def place_options_order(data, api_key):
         calls.append(data.copy())
-        return True, {"symbol": "SYM", "exchange": "NFO", "underlying_ltp": 25910.05}, 200
+        return True, {
+            "symbol": f"NIFTY25NOV2525900{data['option_type']}",
+            "exchange": "NFO",
+            "underlying_ltp": 25910.05,
+        }, 200
 
     monkeypatch.setitem(
         sys.modules,
@@ -262,12 +272,17 @@ def test_short_entry_buys_put_before_selling_call(monkeypatch):
         "disclosed_quantity": 0,
     }
 
-    order_service.enter_synthetic_future(request, "key")
+    success, response, _ = order_service.enter_synthetic_future(request, "key")
 
+    assert success is True
     assert [(leg["option_type"], leg["action"]) for leg in calls] == [
         ("PE", "BUY"),
         ("CE", "SELL"),
     ]
+    assert response["call_symbol"] == "NIFTY25NOV2525900CE"
+    assert response["call_exchange"] == "NFO"
+    assert response["put_symbol"] == "NIFTY25NOV2525900PE"
+    assert response["put_exchange"] == "NFO"
 
 
 def test_exit_maps_explicit_symbols_to_basket_order(monkeypatch):
