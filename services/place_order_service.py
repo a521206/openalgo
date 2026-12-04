@@ -2,7 +2,7 @@ import copy
 import importlib
 import math
 from decimal import Decimal
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
@@ -344,7 +344,7 @@ def place_order_with_auth(
         )
         return False, error_response, 502 if unanswered else 500
 
-    if res.status == 200:
+    if res.status == 200 and order_id:
         order_response_data = {"status": "success", "orderid": order_id}
 
         if emit_event:
@@ -369,7 +369,7 @@ def place_order_with_auth(
         return True, order_response_data, 200
     else:
         message = (
-            response_data.get("message", "Failed to place order")
+            (response_data.get("message") or response_data.get("emsg") or "Failed to place order")
             if isinstance(response_data, dict)
             else "Failed to place order"
         )
@@ -377,6 +377,8 @@ def place_order_with_auth(
             # The broker caught the lost response itself and reported a failure.
             message = UNANSWERED_ORDER_MESSAGE
         error_response = {"status": "error", "message": message}
+        if order_id:
+            error_response["orderid"] = str(order_id)
         bus.publish(
             OrderFailedEvent(
                 mode="live",

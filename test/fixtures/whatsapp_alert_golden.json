@@ -32,7 +32,7 @@
    "message": "Insufficient funds",
    "mode": "analyze"
   },
-  "message": "*Order Placed*\n*ANALYZE MODE - No Real Order*\n---------------------\nSymbol: SBIN\nAction: SELL\nQuantity: 5\nPrice Type: LIMIT\nExchange: NSE\nProduct: CNC\nError: Insufficient funds\nTime: 09:15:30"
+  "message": "*Order Failed*\n*ANALYZE MODE - No Real Order*\n---------------------\nSymbol: SBIN\nAction: SELL\nQuantity: 5\nPrice Type: LIMIT\nExchange: NSE\nProduct: CNC\nError: Insufficient funds\nTime: 09:15:30"
  },
  {
   "api_type": "placesmartorder",

@@ -45,6 +45,15 @@ class WhatsAppChannel(AlertChannel):
     def deliver(self, alert: AlertRaisedEvent) -> None:
         from services.whatsapp_alert_service import whatsapp_alert_service
 
+        if alert.source_topic == "order.update":
+            whatsapp_alert_service.send_order_alert(
+                alert.api_type,
+                alert.request_data,
+                alert.response_data,
+                alert.api_key,
+                event_user_id=alert.request_data.get("user_id"),
+            )
+            return
         whatsapp_alert_service.send_order_alert(
             alert.api_type, alert.request_data, alert.response_data, alert.api_key
         )

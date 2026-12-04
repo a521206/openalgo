@@ -231,13 +231,14 @@ def test_an_exit_fill_is_applied_as_an_exit_not_an_entry(order):
     )
 
 
-def test_a_rejection_marks_the_row_and_seeds_nothing(order):
+@pytest.mark.parametrize("status", ["rejected", "failed", "error", "expired"])
+def test_a_rejection_marks_the_row_and_seeds_nothing(order, status):
     with patch("services.strategy_module.engine.apply_fill") as apply_fill:
         order_events._apply_update(
             "BRK-1",
             _event(
                 "BRK-1",
-                status="rejected",
+                status=status,
                 avg=0,
                 filled=0,
                 rejection="Insufficient margin",

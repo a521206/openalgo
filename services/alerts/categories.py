@@ -5,10 +5,7 @@ is the smallest thing a trader decides about: "tell me on Slack when a GTT
 fires" is a sensible choice, "tell me about gtt.modified but not gtt.placed"
 is not one anybody makes.
 
-Only events that report something that happened are here. Failures and
-validation errors (``order.failed``, ``analyzer.error`` and the like) have
-never been sent to Telegram or WhatsApp, because a script retrying a bad order
-turns every chat into a stream of rejections. They stay off every channel.
+Orders failed covers submission failures and terminal broker updates.
 """
 
 from __future__ import annotations
@@ -39,6 +36,12 @@ CATEGORIES: tuple[AlertCategory, ...] = (
         label="Orders placed",
         description="New orders, and smart orders that found nothing to change.",
         topics=("order.placed", "order.no_action"),
+    ),
+    AlertCategory(
+        id="orders_failed",
+        label="Orders failed",
+        description="Immediate submission failures and later broker order failures.",
+        topics=("order.failed", "order.update"),
     ),
     AlertCategory(
         id="orders_modified",

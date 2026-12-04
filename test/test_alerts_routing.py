@@ -14,6 +14,7 @@ from __future__ import annotations
 import threading
 import time
 import types
+from dataclasses import replace
 
 import pytest
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -134,18 +135,16 @@ def _placed(**fields) -> OrderPlacedEvent:
 
 
 def test_the_same_topics_raise_an_alert_as_before():
-    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED
+    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED | {"order.failed", "order.update"}
 
 
 @pytest.mark.parametrize(
     "event",
     [
-        OrderFailedEvent(),
         OrderModifyFailedEvent(),
         OrderCancelFailedEvent(),
         AnalyzerErrorEvent(),
         GTTFailedEvent(),
-        OrderUpdateEvent(),
         SandboxOrderFilledEvent(),
     ],
     ids=lambda e: e.topic,
@@ -173,6 +172,127 @@ def test_failures_and_engine_events_raise_no_alert(event):
 )
 def test_each_alerting_topic_has_its_group(event, category):
     assert router.alert_for(event).category == category
+
+
+def test_immediate_submission_failure_is_routed_to_failed_orders():
+    event = OrderFailedEvent(
+        api_type="placeorder",
+        request_data={"symbol": "SBIN", "action": "BUY"},
+        response_data={"status": "error", "message": "Insufficient funds"},
+    )
+
+    alert = router.alert_for(event)
+
+    assert alert.category == "orders_failed"
+    assert alert.request_data["symbol"] == "SBIN"
+
+
+def test_async_broker_rejection_has_details_and_repeated_updates_are_ignored():
+    event = OrderUpdateEvent(
+        broker="zerodha",
+        orderid="KITE-42",
+        symbol="SBIN",
+        action="SELL",
+        order_status="rejected",
+        rejection_reason="Insufficient funds",
+    )
+
+    alert = router.alert_for(event)
+
+    assert alert.category == "orders_failed"
+    assert alert.request_data["symbol"] == "SBIN"
+    assert alert.request_data["action"] == "SELL"
+    assert alert.response_data["orderid"] == "KITE-42"
+    assert alert.response_data["message"] == "Insufficient funds"
+    assert router.alert_for(event) is None
+    assert router.alert_for(replace(event, api_type="zerodha.postback", order_status="FAILED")) is None
+    assert router.alert_for(replace(event, request_data={"user_id": "other-account"})) is not None
+    assert router.alert_for(replace(event, order_status="cancelled")) is None
+
+
+@pytest.mark.parametrize("channel, module", [
+    ("telegram", "telegram_alert_service"),
+    ("whatsapp", "whatsapp_alert_service"),
+])
+def test_broker_update_routes_with_trusted_user_id(channel, module, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+
+    service = Mock()
+    monkeypatch.setitem(sys.modules, f"services.{module}", types.SimpleNamespace(**{module: service}))
+    alert = router.alert_for(
+        OrderUpdateEvent(
+            broker="definedge", orderid=f"DE-{channel}", order_status="rejected",
+            request_data={"user_id": "operator"},
+        )
+    )
+
+    get_channel(channel).deliver(alert)
+
+    service.send_order_alert.assert_called_once_with(
+        "placeorder", alert.request_data, alert.response_data, alert.api_key,
+        event_user_id="operator",
+    )
+
+
+def test_whatsapp_sends_broker_rejection_to_matching_paired_owner(monkeypatch):
+    from services import whatsapp_alert_service as whatsapp
+
+    queued = []
+    monkeypatch.setattr(
+        whatsapp, "get_bot_config", lambda: {"is_paired": True, "owner_username": "operator"}
+    )
+    monkeypatch.setattr(whatsapp, "get_whatsapp_user_by_username", lambda _: None)
+    monkeypatch.setattr(
+        whatsapp.alert_executor, "submit", lambda _send, recipient, message: queued.append(
+            (recipient, message)
+        )
+    )
+    service = whatsapp.WhatsAppAlertService()
+    request = {"symbol": "SBIN", "action": "SELL"}
+    response = {"status": "error", "orderid": "DE-44", "message": "Insufficient funds"}
+
+    service.send_order_alert("placeorder", request, response, event_user_id="other")
+    service.send_order_alert("placeorder", request, response, event_user_id="operator")
+
+    assert len(queued) == 1
+    recipient, message = queued[0]
+    assert recipient == ""
+    assert all(value in message for value in ("SBIN", "SELL", "DE-44", "Insufficient funds"))
+
+
+@pytest.mark.parametrize(
+    ("broker_status", "broker_reply", "order_id", "expected"),
+    [
+        (200, {}, "DE-42", (True, {"status": "success", "orderid": "DE-42"}, 200)),
+        (400, {"emsg": "Insufficient funds"}, "DE-43",
+         (False, {"status": "error", "message": "Insufficient funds", "orderid": "DE-43"}, 400)),
+    ],
+)
+def test_placement_returns_the_synchronous_broker_result(
+    broker_status, broker_reply, order_id, expected, monkeypatch
+):
+    import restx_api  # noqa: F401
+    from services import place_order_service as placement
+
+    events = []
+    order = {"symbol": "SBIN", "action": "SELL", "quantity": 1}
+    broker = types.SimpleNamespace(
+        place_order_api=lambda *_: (types.SimpleNamespace(status=broker_status), broker_reply, order_id)
+    )
+    monkeypatch.setattr(placement, "_validate_smart_trade_rules", lambda *_: (True, None))
+    monkeypatch.setattr(placement, "get_analyze_mode", lambda: False)
+    monkeypatch.setattr(placement, "_discover_limit_price", lambda *_: None)
+    monkeypatch.setattr(placement, "import_broker_module", lambda *_: broker)
+    monkeypatch.setattr(placement, "bus", types.SimpleNamespace(publish=events.append))
+
+    assert placement.place_order_with_auth(order, "token", "definedge", order, force_live=True) == expected
+    assert len(events) == 1
+    assert isinstance(events[0], OrderPlacedEvent if expected[0] else OrderFailedEvent)
+    if not expected[0]:
+        alert = router.alert_for(events[0])
+        assert alert.response_data == expected[1]
+        assert alert.request_data["action"] == "SELL"
 
 
 def test_an_alert_carries_the_order_event_unchanged():
@@ -286,6 +406,7 @@ def wired(store, monkeypatch):
         RecordingChannel("telegram", fail=True),
         RecordingChannel("whatsapp"),
         RecordingChannel("slack"),
+        RecordingChannel("discord"),
     )
     monkeypatch.setattr(alert_subscriber, "bus", bus)
     monkeypatch.setattr(alert_subscriber, "CHANNELS", channels)
@@ -315,8 +436,28 @@ def test_one_order_event_reaches_every_channel_exactly_once(wired):
     wired.bus.publish(_placed())
     _drain(wired.bus)
 
-    assert [len(channel.received) for channel in wired.channels] == [1, 1, 1]
+    assert [len(channel.received) for channel in wired.channels] == [1, 1, 1, 1]
     assert {channel.received[0].category for channel in wired.channels} == {"orders_placed"}
+
+
+def test_duplicate_broker_updates_raise_one_failure_alert_on_each_channel(wired):
+    event = OrderUpdateEvent(
+        broker="zerodha",
+        orderid="KITE-43",
+        order_status="rejected",
+        symbol="SBIN",
+        action="SELL",
+        rejection_reason="Insufficient funds",
+    )
+    wired.bus.publish(event)
+    wired.bus.publish(replace(event, api_type="zerodha.postback"))
+    _drain(wired.bus)
+
+    for channel in wired.channels:
+        assert len(channel.received) == 1
+        alert = channel.received[0]
+        assert alert.category == "orders_failed"
+        assert alert.response_data["message"] == "Insufficient funds"
 
 
 def test_a_failing_channel_does_not_stop_the_others(wired):
@@ -328,7 +469,7 @@ def test_a_failing_channel_does_not_stop_the_others(wired):
 
 
 def test_a_failure_event_reaches_no_channel(wired):
-    wired.bus.publish(OrderFailedEvent(api_type="placeorder"))
+    wired.bus.publish(OrderModifyFailedEvent(api_type="modifyorder"))
     _drain(wired.bus)
 
     assert all(channel.received == [] for channel in wired.channels)

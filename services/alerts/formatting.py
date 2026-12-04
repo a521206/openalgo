@@ -105,6 +105,8 @@ def build_message(
         The alert, ready for a channel to render.
     """
     title = TITLES.get(api_type, DEFAULT_TITLE)
+    if api_type == "placeorder" and response.get("status") == "error":
+        title = "Order Failed"
     try:
         return AlertMessage(
             title=title,
@@ -137,6 +139,8 @@ def _detail_lines(api_type: str, request: dict[str, Any], response: dict[str, An
         if succeeded:
             lines.append(f"Order ID: {response.get('orderid', 'N/A')}")
         else:
+            if response.get("orderid"):
+                lines.append(f"Order ID: {response['orderid']}")
             lines.append(f"Error: {response.get('message', 'Failed')}")
         return lines
 

@@ -11,7 +11,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import httpx
 
@@ -84,6 +84,7 @@ class TelegramAlertService:
                 if response.get("status") == "success":
                     details.append(f"Order ID: `{response.get('orderid', 'N/A')}`")
                 else:
+                    details.append(f"Order ID: `{response.get('orderid') or 'N/A'}`")
                     details.append(f"Error: {response.get('message', 'Failed')}")
 
             elif order_type == "placesmartorder":
@@ -359,6 +360,8 @@ class TelegramAlertService:
         order_data: dict[str, Any],
         response: dict[str, Any],
         api_key: str | None = None,
+        *,
+        event_user_id: str | None = None,
     ):
         """
         Send order alert to telegram user (non-blocking)
@@ -395,8 +398,8 @@ class TelegramAlertService:
                 )
                 username = get_username_by_apikey(api_key_used)
                 logger.debug(f"Username lookup result: {username}")
-            else:
-                logger.warning("No API key provided for telegram alert")
+            if not username:
+                username = event_user_id
 
             if not username:
                 logger.warning(
@@ -430,6 +433,8 @@ class TelegramAlertService:
 
             # Format message
             template = self.alert_templates.get(order_type, "*Order Update*\n{details}")
+            if order_type == "placeorder" and response.get("status") == "error":
+                template = "*Order Failed*\n{details}"
             details = self.format_order_details(order_type, order_data, response)
             message = template.format(details=details)
 

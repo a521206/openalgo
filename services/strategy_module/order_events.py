@@ -61,7 +61,7 @@ _UPDATE_SLOTS = threading.BoundedSemaphore(128)
 # Broker vocabularies differ. These are the states that mean "this order is
 # done and it traded", normalised the same way recovery normalises them.
 _FILLED = frozenset({"complete", "completed", "filled", "executed", "traded"})
-_DEAD = frozenset({"rejected", "cancelled", "canceled"})
+_DEAD = frozenset({"rejected", "failed", "error", "expired"})
 _CANCELLED = frozenset({"cancelled", "canceled"})
 
 

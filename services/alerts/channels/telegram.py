@@ -53,6 +53,15 @@ class TelegramChannel(AlertChannel):
     def deliver(self, alert: AlertRaisedEvent) -> None:
         from services.telegram_alert_service import telegram_alert_service
 
+        if alert.source_topic == "order.update":
+            telegram_alert_service.send_order_alert(
+                alert.api_type,
+                alert.request_data,
+                alert.response_data,
+                alert.api_key,
+                event_user_id=alert.request_data.get("user_id"),
+            )
+            return
         telegram_alert_service.send_order_alert(
             alert.api_type, alert.request_data, alert.response_data, alert.api_key
         )

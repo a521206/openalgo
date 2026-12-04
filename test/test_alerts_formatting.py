@@ -147,3 +147,17 @@ def test_the_time_is_the_last_line():
     message = build_message("cancelorder", {"orderid": "1"}, {"status": "success"}, now=RECORDED_AT)
 
     assert message.lines[-1] == "Time: 09:15:30"
+
+
+def test_rejected_order_message_includes_id_and_broker_reason():
+    message = build_message(
+        "placeorder",
+        {"symbol": "SBIN", "action": "SELL"},
+        {"status": "error", "orderid": "KITE-42", "message": "Insufficient funds"},
+        now=RECORDED_AT,
+    )
+
+    assert "Symbol: SBIN" in message.lines
+    assert "Action: SELL" in message.lines
+    assert "Order ID: KITE-42" in message.lines
+    assert "Error: Insufficient funds" in message.lines

@@ -19,7 +19,7 @@ the Telegram and WhatsApp subscribers took before. A callback per channel would
 take a bus slot for every channel on every alert, switched off or not, under
 the same cap that order logging and Socket.IO refreshes share.
 
-Failures and validation errors raise no alert, as before: they have no group.
+Submission failures and terminal broker failures route to Orders failed.
 """
 
 from __future__ import annotations

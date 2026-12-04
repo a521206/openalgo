@@ -511,9 +511,7 @@ class PollingOrderUpdateAdapter:
                     filled_quantity=int(order.get("filled_quantity") or 0),
                     pending_quantity=int(order.get("pending_quantity") or 0),
                     average_price=float(order.get("average_price") or 0),
-                    rejection_reason=order.get("rejection_reason", "")
-                    if raw_status == "rejected"
-                    else "",
+                    rejection_reason=order.get("rejection_reason") or "",
                 )
             )
         except Exception:

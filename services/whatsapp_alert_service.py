@@ -115,6 +115,8 @@ class WhatsAppAlertService:
         order_data: dict[str, Any],
         response: dict[str, Any],
         api_key: str | None = None,
+        *,
+        event_user_id: str | None = None,
     ) -> None:
         """Format the order/position/batch event and dispatch a self-send
         WhatsApp alert to the paired device's owner.
@@ -136,11 +138,9 @@ class WhatsAppAlertService:
                 return
 
             api_key_used = api_key or order_data.get("apikey")
-            if not api_key_used:
-                logger.debug("WhatsApp alert: no api_key in event, skipping")
+            if not api_key_used and not event_user_id:
                 return
-
-            username = get_username_by_apikey(api_key_used)
+            username = get_username_by_apikey(api_key_used) if api_key_used else event_user_id
             if not username:
                 try:
                     from flask import has_request_context, session
@@ -151,7 +151,7 @@ class WhatsAppAlertService:
                     pass
 
             if not username:
-                logger.debug("WhatsApp alert: api_key did not resolve to any user")
+                logger.debug("WhatsApp alert: could not resolve event user")
                 return
 
             message = self.format_order_alert(order_type, order_data, response)
