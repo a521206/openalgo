@@ -854,6 +854,15 @@ class TelegramBotService:
             except Exception:
                 pass  # If we can't send the message, just ignore
 
+    def _handle_polling_error(self, error: Exception) -> None:
+        """Log recoverable polling network errors without a traceback."""
+        import telegram.error
+
+        if isinstance(error, telegram.error.NetworkError):
+            logger.warning("Telegram polling connection failed; updater will retry: %s", error)
+        else:
+            logger.error("Unexpected error in Telegram polling", exc_info=error)
+
     async def _sleep_unless_stopped(self, stop, seconds: float) -> bool:
         """Sleep on the bot's loop in short steps, returning True once stopped.
 
@@ -940,6 +949,7 @@ class TelegramBotService:
                 await self.application.updater.start_polling(
                     drop_pending_updates=True,  # Ignore old messages
                     allowed_updates=Update.ALL_TYPES,
+                    error_callback=self._handle_polling_error,
                 )
 
                 if self._publish_running(gen, stop):
