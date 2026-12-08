@@ -114,6 +114,7 @@ def _send(svc, handler, telegram_id: int, *args: str) -> _Message:
             id=telegram_id, username="someone", first_name="A", last_name="B"
         ),
         effective_chat=types.SimpleNamespace(id=202),
+        effective_message=message,
         message=message,
     )
     context = types.SimpleNamespace(args=list(args), user_data={})
@@ -165,6 +166,36 @@ def test_a_host_that_says_yes_to_a_wrong_key_does_not_link(bot):
     assert bot.links == {}
     assert "Failed to validate API key" in message.replies[-1]
     # Nothing was sent to the host the stranger named, the key included.
+    assert bot.hosts == []
+
+
+def test_link_uses_effective_message_when_update_message_is_missing(bot):
+    message = _Message()
+    update = types.SimpleNamespace(
+        effective_user=types.SimpleNamespace(id=STRANGER),
+        effective_chat=types.SimpleNamespace(id=202),
+        effective_message=message,
+        message=None,
+    )
+    context = types.SimpleNamespace(args=["not-the-key", "https://other.example"])
+
+    asyncio.run(bot.cmd_link(update, context))
+
+    assert "Generate an API key from this OpenAlgo instance" in message.replies[-1]
+    assert bot.hosts == []
+
+
+def test_link_ignores_update_without_replyable_message_or_chat(bot):
+    update = types.SimpleNamespace(
+        effective_user=types.SimpleNamespace(id=STRANGER),
+        effective_chat=None,
+        effective_message=None,
+        message=None,
+    )
+    context = types.SimpleNamespace(args=["not-the-key", "https://other.example"])
+
+    asyncio.run(bot.cmd_link(update, context))
+
     assert bot.hosts == []
 
 

@@ -1310,10 +1310,15 @@ class TelegramBotService:
         from telegram.constants import ParseMode
 
         user = update.effective_user
-        chat_id = update.effective_chat.id
+        chat = update.effective_chat
+        message = update.effective_message
+        if user is None or chat is None or message is None:
+            logger.warning("Ignoring /link update without a replyable message and chat")
+            return
+        chat_id = chat.id
 
         if not context.args or len(context.args) != 2:
-            await update.message.reply_text(
+            await message.reply_text(
                 "Invalid format\n"
                 "Usage: `/link <api_key> <host_url>`\n"
                 "Example: `/link your_api_key http://127.0.0.1:5000`",
@@ -1335,8 +1340,9 @@ class TelegramBotService:
             logger.warning(
                 f"Telegram user {user.id} sent /link with an API key that is not this OpenAlgo's"
             )
-            await update.message.reply_text(
-                "Failed to validate API key.\nPlease check your credentials and try again.",
+            await message.reply_text(
+                "Failed to validate API key. Generate an API key from this OpenAlgo instance, "
+                "then try again.",
                 parse_mode=ParseMode.MARKDOWN,
             )
             log_command(user.id, "link", chat_id)
@@ -1377,21 +1383,21 @@ class TelegramBotService:
 
                 logger.info(f"Database updated - Username stored as: {openalgo_username}")
 
-                await update.message.reply_text(
+                await message.reply_text(
                     "Account linked successfully!\n"
                     "You can now use all bot features.\n"
                     "Type /menu to see available options.",
                     parse_mode=ParseMode.MARKDOWN,
                 )
             else:
-                await update.message.reply_text(
+                await message.reply_text(
                     "Failed to validate API key.\nPlease check your credentials and try again.",
                     parse_mode=ParseMode.MARKDOWN,
                 )
 
         except Exception as e:
             logger.exception(f"Error linking account: {e}")
-            await update.message.reply_text(
+            await message.reply_text(
                 f"Failed to link account.\nError: {str(e)}", parse_mode=ParseMode.MARKDOWN
             )
 
