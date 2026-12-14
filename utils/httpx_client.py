@@ -1,7 +1,4 @@
-"""
-Shared httpx client module with connection pooling support for all broker APIs
-with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
-"""
+"""Shared HTTP/1.1 client module with connection pooling for broker APIs."""
 
 import threading
 from contextlib import contextmanager
@@ -154,9 +151,7 @@ class _BrokerClient(httpx.Client):
 
 def _build_client() -> httpx.Client:
     client = _create_http_client()
-    logger.debug(
-        "Created HTTP client with automatic protocol negotiation (HTTP/2 preferred, HTTP/1.1 fallback)"
-    )
+    logger.debug("Created HTTP/1.1 client")
     return client
 
 
@@ -168,12 +163,10 @@ _client = LazyInit(_build_client, name="httpx-client")
 
 def get_httpx_client() -> httpx.Client:
     """
-    Returns an HTTP client with automatic protocol negotiation.
-    The client will use HTTP/2 when the server supports it,
-    otherwise automatically falls back to HTTP/1.1.
+    Return the shared HTTP/1.1 client.
 
     Returns:
-        httpx.Client: A configured HTTP client with protocol auto-negotiation
+        httpx.Client: A configured HTTP client
     """
     return _client.get()
 
@@ -204,7 +197,7 @@ def get_pool_stats() -> dict | None:
 
 def request(method: str, url: str, **kwargs) -> httpx.Response:
     """
-    Make an HTTP request using the shared client with automatic protocol negotiation.
+    Make an HTTP request using the shared HTTP/1.1 client.
 
     Args:
         method: HTTP method (GET, POST, etc.)
@@ -300,13 +293,11 @@ def delete(url: str, **kwargs) -> httpx.Response:
 
 def _create_http_client() -> httpx.Client:
     """
-    Create a new HTTP client with automatic protocol negotiation and latency tracking.
-    Enables both HTTP/2 and HTTP/1.1, letting httpx choose the best protocol.
+    Create a new HTTP/1.1 client with connection pooling and latency tracking.
 
     Returns:
-        httpx.Client: A configured HTTP client with protocol auto-negotiation and timing hooks
+        httpx.Client: A configured HTTP client with timing hooks
     """
-    import os
     import time
 
     from flask import g
@@ -342,14 +333,6 @@ def _create_http_client() -> httpx.Client:
             logger.exception(f"Error in response hook: {e}")
 
     try:
-        # Detect if running in standalone mode (Docker/production) vs integrated mode (local dev)
-        # In standalone mode, disable HTTP/2 to avoid protocol negotiation issues
-        app_mode = os.environ.get("APP_MODE", "integrated").strip().strip("'\"")
-        is_standalone = app_mode == "standalone"
-
-        # Disable HTTP/2 in standalone/Docker environments to avoid protocol negotiation issues
-        http2_enabled = not is_standalone
-
         from utils.runtime import gthread_active
 
         # Increased timeout for large historical data requests. The pool wait
@@ -366,20 +349,16 @@ def _create_http_client() -> httpx.Client:
         )
 
         client = _BrokerClient(
-            http2=http2_enabled,  # Disable HTTP/2 in standalone mode, enable in integrated mode
+            http2=False,
             http1=True,  # Always enable HTTP/1.1 for compatibility
             timeout=timeout,
             limits=limits,
-            # Add verify parameter to handle SSL/TLS issues in standalone mode
-            verify=True,  # Can be set to False for debugging SSL issues (not recommended for production)
+            verify=True,
             # Add event hooks for latency tracking
             event_hooks={"request": [log_request], "response": [log_response]},
         )
 
-        if is_standalone:
-            logger.debug("Running in standalone mode - HTTP/2 disabled for compatibility")
-        else:
-            logger.debug("Running in integrated mode - HTTP/2 enabled for optimal performance")
+        logger.debug("HTTP/2 disabled for broker API compatibility")
 
         return client
 
