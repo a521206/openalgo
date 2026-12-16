@@ -1705,15 +1705,15 @@ def get_session_identity_with_account_id(provided_api_key):
         try:
             row = Auth.query.populate_existing().filter_by(name=username).first()
             if row is None or row.is_revoked or not row.auth or not row.broker:
-                return (None, None, None, None), None, None, None, None
+                return (None, None, None, None), None, None, None
             token = decrypt_token(row.auth)
             account = str(row.user_id).strip() if row.user_id else None
         except Exception:
             logger.exception("Could not read the stored broker session")
-            return (None, None, None, None), None, None, None, None
+            return (None, None, None, None), None, None, None
         if not token:
-            return (None, None, None, None), None, None, None, None
-        return (token, row.broker, account or None, row.account_id), token, row.broker, account or None, row.account_id
+            return (None, None, None, None), None, None, None
+        return (token, row.broker, account or None, row.account_id), token, row.broker, account or None
 
     return _read_coherently(read, (None, None, None, None))
 
@@ -1733,11 +1733,15 @@ def get_session_account_identity(provided_api_key):
         try:
             row = Auth.query.populate_existing().filter_by(name=username).first()
             if row is None or row.is_revoked or not row.auth or not row.broker or not row.account_id:
-                return None, None
-            return row.account_id, row.broker
+                return (None, None), None, None, None
+            token = decrypt_token(row.auth)
+            account = str(row.user_id).strip() if row.user_id else None
+            if not token:
+                return (None, None), None, None, None
+            return (row.account_id, row.broker), token, row.broker, account
         except Exception:
             logger.exception("Could not read the authenticated OpenAlgo account identity")
-            return None, None
+            return (None, None), None, None, None
 
     return _read_coherently(read, (None, None))
 

@@ -85,6 +85,20 @@ def test_first_login_tears_down(fresh_db, spy_teardown):
     assert spy_teardown["cleanup"] == [("rajandran", "shoonya")]
 
 
+def test_session_identity_reads_coherently_with_stable_account_id(fresh_db, monkeypatch):
+    auth_db.upsert_auth("rajandran", "tok-1", "zerodha", user_id="ACC1")
+    monkeypatch.setattr(auth_db, "verify_api_key", lambda _key: "rajandran")
+    monkeypatch.setattr(auth_db, "_browser_session_expects", lambda: (None, None))
+    monkeypatch.setattr(auth_db, "_context_generation", lambda: 1)
+    monkeypatch.setattr(auth_db, "_pin_keys", lambda _broker: True)
+
+    token, broker, account, account_id = auth_db.get_session_identity_with_account_id("key")
+    account_identity = auth_db.get_session_account_identity("key")
+
+    assert (token, broker, account) == ("tok-1", "zerodha", "ACC1")
+    assert account_identity == (account_id, "zerodha")
+
+
 def test_same_token_resume_preserves_feed(fresh_db, spy_teardown):
     """Second device re-persisting the SAME token must NOT tear down the feed."""
     auth_db.upsert_auth("rajandran", "tok-1", "shoonya")
