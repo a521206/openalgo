@@ -124,6 +124,7 @@ Only **Kotak Neo** sets this today, when it cannot recover the cost of a carried
 ## Notes
 
 - Returns **all positions including closed ones** (quantity = 0)
+- This book is the account net for each contract. It does not attribute a position to a strategy. Where OpenAlgo stored a mapping, `strategy`, `position_ref`, and `client_order_id` are on the order book and the trade book.
 - Closed positions show the **realized P&L** for the day
 - **average_price** is the weighted average entry price
 - **ltp** is the current market price

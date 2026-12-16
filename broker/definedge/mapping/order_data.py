@@ -290,6 +290,7 @@ def transform_tradebook_data(tradebook_data):
             "average_price": round(fill_price, 2),  # Using fill_price as average_price
             "trade_value": trade_value,  # Calculated value
             "orderid": trade.get("order_id", ""),
+            "tradeid": trade.get("trade_id", trade.get("tradeid", "")),
             "timestamp": timestamp,  # Using fill_time for executed trades
         }
 
@@ -523,22 +524,15 @@ def transform_holdings_data(holdings_data):
         if total_qty == 0:
             continue
 
-        # Get average buy price
-        avg_buy_price = float(holding.get("avg_buy_price", 0))
-
         # Get symbol and exchange (already processed by map_portfolio_data)
         symbol = holding.get("tradingsymbol", "")
         exchange = holding.get("exchange", "")
-
-        # Calculate investment value
-        investment_value = total_qty * avg_buy_price
 
         # For current value, we need LTP - since Definedge doesn't provide it in holdings,
         # we'll need to get it from market data or use a placeholder
         # For now, calculate P&L as 0 since we don't have real-time price
         # This should be updated with actual market prices in production
-        current_value = investment_value  # Placeholder - should be total_qty * ltp
-        pnl = 0.0  # Placeholder - should be current_value - investment_value
+        pnl = 0.0  # Placeholder until a market price is available.
         pnl_percent = 0.0  # Placeholder
 
         transformed_holding = {

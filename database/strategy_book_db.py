@@ -153,6 +153,11 @@ def init_strategy_book_db() -> None:
     Base.metadata.create_all(bind=engine)
     _migrate_add_columns()
     _prune_old_tags()
+    # Same creator the upgrade script runs. New tables only: the tag prune
+    # above does not apply to them, and this does not rebuild the tag table.
+    from database.order_correlation_db import ensure_order_correlation_tables
+
+    ensure_order_correlation_tables()
     _initialized = True
     logger.debug("Strategy book DB initialized")
 

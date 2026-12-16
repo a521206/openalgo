@@ -229,8 +229,8 @@ def transform_tradebook_data(tradebook_data):
         mapped_exchange = exchange_mapping.get(exchange, exchange)
 
         # Ensure quantity and average price are converted to the correct types
-        quantity = int(trade.get("OrderQuantity", 0))
-        average_price = float(trade.get("OrderAverageTradedPrice", 0.0))
+        quantity = int(trade.get("LastTradedQuantity", trade.get("TradeQuantity", 0)))
+        average_price = float(trade.get("LastTradedPrice", trade.get("TradePrice", 0.0)))
 
         transformed_trade = {
             "symbol": trade.get("TradingSymbol", ""),
@@ -241,7 +241,8 @@ def transform_tradebook_data(tradebook_data):
             "average_price": average_price,
             "trade_value": quantity * average_price,
             "orderid": exact_order_id(trade.get("AppOrderID")),
-            "timestamp": trade.get("OrderGeneratedDateTime", ""),
+            "tradeid": trade.get("TradeID", trade.get("TradeId", "")),
+            "timestamp": trade.get("ExchangeTransactTime", trade.get("LastUpdateDateTime", "")),
         }
         transformed_data.append(transformed_trade)
     return transformed_data
@@ -348,10 +349,10 @@ def map_portfolio_data(portfolio_data):
     logger.info(f"portfolio_data: {portfolio_data}")
     """
     Processes and modifies portfolio data from FivePaisaXTS API.
-    
+
     Parameters:
     - portfolio_data: A dictionary containing the portfolio/holdings information from FivePaisaXTS API.
-    
+
     Returns:
     - A dictionary with 'holdings' and 'totalholding' keys structured for the OpenAlgoXTS system.
     """

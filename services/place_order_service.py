@@ -4,11 +4,12 @@ import math
 from decimal import Decimal
 from typing import Any, Optional
 
-from database.auth_db import get_auth_token_broker
+from database.auth_db import get_session_identity
 from database.settings_db import get_analyze_mode
 from database.symbol import SymToken, db_session
 from events import AnalyzerErrorEvent, OrderFailedEvent, OrderPlacedEvent
 from restx_api.schemas import OrderSchema
+from services.order_correlation_service import conclude, finish_response, prepare
 from services.quotes_service import get_quotes
 from services.smart_trade_rules_service import (
     PositionFetchResult,
@@ -54,9 +55,7 @@ def import_broker_module(broker_name: str) -> Any | None:
         return None
 
 
-def _discover_limit_price(
-    order_data: dict[str, Any], original_data: dict[str, Any]
-) -> str | None:
+def _discover_limit_price(order_data: dict[str, Any], original_data: dict[str, Any]) -> str | None:
     """Fill a zero-price LIMIT order from the current bid/ask quote."""
     if order_data.get("pricetype") != "LIMIT" or float(order_data.get("price", 0) or 0) != 0:
         return None
@@ -99,18 +98,30 @@ def _discover_limit_price(
     return None
 
 
-def _validate_smart_trade_rules(order_data: dict[str, Any], broker: str, auth_token: str) -> tuple[bool, str | None]:
+def _validate_smart_trade_rules(
+    order_data: dict[str, Any], broker: str, auth_token: str
+) -> tuple[bool, str | None]:
     broker_module = import_broker_module(broker)
     try:
         current = 0
         if broker_module and hasattr(broker_module, "get_open_position"):
-            current = int(broker_module.get_open_position(order_data.get("symbol"), order_data.get("exchange"), order_data.get("product", "MIS"), auth_token) or 0)
+            current = int(
+                broker_module.get_open_position(
+                    order_data.get("symbol"),
+                    order_data.get("exchange"),
+                    order_data.get("product", "MIS"),
+                    auth_token,
+                )
+                or 0
+            )
             status = PositionFetchStatus.SUCCESS
         else:
             status = PositionFetchStatus.NOT_SUPPORTED
         result = PositionFetchResult(quantity=current, status=status)
     except Exception as exc:
-        result = PositionFetchResult(quantity=0, status=PositionFetchStatus.FAILED, error_message=str(exc))
+        result = PositionFetchResult(
+            quantity=0, status=PositionFetchStatus.FAILED, error_message=str(exc)
+        )
     return validate_against_smart_trade_rules(order_data, result, broker)
 
 
@@ -196,6 +207,7 @@ def place_order_with_auth(
     emit_event: bool = True,
     prefetched_quote: dict[str, Any] | None = None,
     force_live: bool = False,
+    session_identity: tuple[str | None, str | None, str | None] | None = None,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Place an order using provided auth token.
@@ -227,6 +239,45 @@ def place_order_with_auth(
             return False, emit_analyzer_error(original_data, message), 400
         return False, {"status": "error", "message": message}, 400
 
+    # A position reference is reserved before the broker call. Callers that
+    # omit it never reach this and keep today's response.
+    tracked = None
+    if order_data.get("position_ref") or order_data.get("client_order_id"):
+        if get_analyze_mode() and not force_live and not api_key:
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": "API key required for sandbox mode",
+                    "mode": "analyze",
+                },
+                400,
+            )
+        tracked = prepare(
+            api_key, order_data, force_live=force_live, identity=session_identity
+        )
+        if tracked.kind != "send":
+            return finish_response(tracked)
+
+    def _finish(success, body, code, *, uncertain=False, orderid=None, not_sent=False):
+        if tracked is None:
+            return success, body, code
+        resolved = orderid
+        if resolved is None and isinstance(body, dict):
+            resolved = body.get("orderid")
+        message = body.get("message") if isinstance(body, dict) else None
+        outcome = conclude(
+            tracked.scope,
+            order_data,
+            broker_success=bool(success) and not uncertain and not not_sent,
+            orderid=str(resolved) if resolved else None,
+            message=message,
+            http_status=code,
+            uncertain=uncertain,
+            not_sent=not_sent,
+        )
+        return finish_response(outcome, body if isinstance(body, dict) else None)
+
     # If in analyze mode, route to sandbox for sandbox trading.
     #
     # force_live opts out, for a caller that already decided the pipe. The
@@ -250,7 +301,7 @@ def place_order_with_auth(
                 "message": "API key required for sandbox mode",
                 "mode": "analyze",
             }
-            return False, error_response, 400
+            return _finish(False, error_response, 400)
 
         success, response, status_code = sandbox_place_order(
             order_data, api_key, original_data, prefetched_quote=prefetched_quote
@@ -275,7 +326,7 @@ def place_order_with_auth(
                 )
             )
 
-        return success, response, status_code
+        return _finish(success, response, status_code)
 
     # If not in analyze mode, proceed with actual order placement
     broker_module = import_broker_module(broker)
@@ -293,11 +344,11 @@ def place_order_with_auth(
                 error_message="Broker-specific module not found",
             )
         )
-        return False, error_response, 404
+        return _finish(False, error_response, 404, not_sent=True)
 
     price_error = _discover_limit_price(order_data, original_data)
     if price_error:
-        return False, {"status": "error", "message": price_error}, 400
+        return _finish(False, {"status": "error", "message": price_error}, 400, not_sent=True)
 
     unanswered: list[str] = []
     try:
@@ -321,7 +372,7 @@ def place_order_with_auth(
                 error_message=str(e),
             )
         )
-        return False, error_response, 429
+        return _finish(False, error_response, 429, not_sent=True)
     except Exception as e:
         logger.exception(f"Error in broker_module.place_order_api: {e}")
         error_response = {
@@ -342,7 +393,16 @@ def place_order_with_auth(
                 error_message=str(e),
             )
         )
-        return False, error_response, 502 if unanswered else 500
+        # place_order_api was entered. A lost transport reply is listed in
+        # unanswered; any other exception can still be raised after the broker
+        # accepted the order. Releasing the reservation would let a retry send
+        # it again, so the row stays pending either way.
+        return _finish(
+            False,
+            error_response,
+            502 if unanswered else 500,
+            uncertain=True,
+        )
 
     if res.status == 200 and order_id:
         order_response_data = {"status": "success", "orderid": order_id}
@@ -366,7 +426,11 @@ def place_order_with_auth(
                 )
             )
 
-        return True, order_response_data, 200
+        return _finish(True, order_response_data, 200, orderid=str(order_id))
+    elif res.status == 200:
+        message = "Broker accepted the order but did not return an order id"
+        response = {"status": "pending", "message": message}
+        return _finish(False, response, 200, uncertain=True)
     else:
         message = (
             (response_data.get("message") or response_data.get("emsg") or "Failed to place order")
@@ -392,8 +456,13 @@ def place_order_with_auth(
             )
         )
         if unanswered:
-            return False, error_response, 502
-        return False, error_response, res.status if res.status != 200 else 500
+            return _finish(False, error_response, 502, uncertain=True, orderid=order_id or None)
+        return _finish(
+            False,
+            error_response,
+            res.status if res.status != 200 else 500,
+            orderid=order_id or None,
+        )
 
 
 def place_order(
@@ -434,7 +503,10 @@ def place_order(
     if api_key and not (auth_token and broker):
         from services.order_router_service import queue_order, should_route_to_pending
 
-        if should_route_to_pending(api_key, "placeorder"):
+        # A position reference is placed by the request that reserved it.
+        # Queuing it for confirmation would leave the reservation pending,
+        # and the later approval would be refused as a replay.
+        if not (order_data.get("position_ref") or order_data.get("client_order_id")) and should_route_to_pending(api_key, "placeorder"):
             return queue_order(api_key, original_data, "placeorder")
 
     # Validate the order data
@@ -458,14 +530,20 @@ def place_order(
 
     # Case 1: API-based authentication
     if api_key and not (auth_token and broker):
-        AUTH_TOKEN, broker_name = get_auth_token_broker(api_key)
+        AUTH_TOKEN, broker_name, account = get_session_identity(api_key)
         if AUTH_TOKEN is None:
             error_response = {"status": "error", "message": "Invalid openalgo apikey"}
             # Skip logging for invalid API keys to prevent database flooding
             return False, error_response, 403
 
         return place_order_with_auth(
-            order_data, AUTH_TOKEN, broker_name, original_data, emit_event, prefetched_quote
+            order_data,
+            AUTH_TOKEN,
+            broker_name,
+            original_data,
+            emit_event,
+            prefetched_quote,
+            session_identity=(AUTH_TOKEN, broker_name, account),
         )
 
     # Case 2: Direct internal call with auth_token and broker

@@ -2,11 +2,12 @@ import copy
 import importlib
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
-from database.auth_db import get_auth_token_broker
+from database.auth_db import get_session_identity
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, BasketCompletedEvent, OrderFailedEvent
+from services.order_correlation_service import child_result, conclude, prepare
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_ORDER_FIELDS,
@@ -21,7 +22,6 @@ from utils.logging import get_logger
 
 # Initialize logger
 logger = get_logger(__name__)
-
 
 
 def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dict[str, Any]:
@@ -43,14 +43,16 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
         del analyzer_request["apikey"]
     analyzer_request["api_type"] = "basketorder"
 
-    bus.publish(AnalyzerErrorEvent(
-        mode="analyze",
-        api_type="basketorder",
-        request_data=analyzer_request,
-        response_data=error_response,
-        error_message=error_message,
-        api_key=request_data.get("apikey", ""),
-    ))
+    bus.publish(
+        AnalyzerErrorEvent(
+            mode="analyze",
+            api_type="basketorder",
+            request_data=analyzer_request,
+            response_data=error_response,
+            error_message=error_message,
+            api_key=request_data.get("apikey", ""),
+        )
+    )
 
     return error_response
 
@@ -121,6 +123,7 @@ def place_single_order(
     auth_token: str,
     total_orders: int,
     order_index: int,
+    session_identity: tuple[str | None, str | None, str | None] | None = None,
 ) -> dict[str, Any]:
     """
     Place a single order (no per-order event emission - summary event emitted at end)
@@ -136,22 +139,53 @@ def place_single_order(
         Order result dictionary
     """
     unanswered: list[str] = []
+    tracked = None
+    if order_data.get("position_ref") or order_data.get("client_order_id"):
+        tracked = prepare(order_data.get("apikey"), order_data, identity=session_identity)
+        if tracked.kind != "send":
+            return child_result(order_data, tracked)
     try:
         # Place the order
         with watch_for_unanswered_writes() as unanswered:
             res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
 
         if res.status == 200:
+            if tracked is None:
+                return {
+                    "symbol": order_data["symbol"],
+                    "exchange": order_data.get("exchange", ""),
+                    "product": order_data.get("product", ""),
+                    "status": "success",
+                    "orderid": order_id,
+                }
+            if not order_id:
+                return child_result(
+                    order_data,
+                    conclude(
+                        tracked.scope,
+                        order_data,
+                        broker_success=False,
+                        orderid=None,
+                        message=None,
+                        http_status=200,
+                        uncertain=True,
+                    ),
+                )
             # No per-order event emission - a summary event is emitted at the end of all orders.
             # exchange/product identify the leg: a basket spans several contracts, so the
             # summary event cannot supply them and subscribers have only this dict to key on.
-            return {
-                "symbol": order_data["symbol"],
-                "exchange": order_data.get("exchange", ""),
-                "product": order_data.get("product", ""),
-                "status": "success",
-                "orderid": order_id,
-            }
+            return child_result(
+                order_data,
+                conclude(
+                    tracked.scope,
+                    order_data,
+                    broker_success=True,
+                    orderid=str(order_id),
+                    message=None,
+                    http_status=200,
+                    uncertain=False,
+                ),
+            )
         else:
             message = (
                 response_data.get("message", "Failed to place order")
@@ -160,6 +194,19 @@ def place_single_order(
             )
             if unanswered:
                 message = UNANSWERED_ORDER_MESSAGE
+            if tracked is not None:
+                return child_result(
+                    order_data,
+                    conclude(
+                        tracked.scope,
+                        order_data,
+                        broker_success=False,
+                        orderid=str(order_id) if order_id else None,
+                        message=message,
+                        http_status=502 if unanswered else getattr(res, "status", 400),
+                        uncertain=bool(unanswered),
+                    ),
+                )
             return {"symbol": order_data["symbol"], "status": "error", "message": message}
 
     except BrokerBusyError as e:
@@ -167,6 +214,20 @@ def place_single_order(
         # than a caller may wait under the gthread worker. Never raised under
         # eventlet or the development server.
         logger.warning(f"Basket leg {order_data.get('symbol', 'Unknown')} not sent: {e}")
+        if tracked is not None:
+            return child_result(
+                order_data,
+                conclude(
+                    tracked.scope,
+                    order_data,
+                    broker_success=False,
+                    orderid=None,
+                    message=str(e),
+                    http_status=429,
+                    uncertain=False,
+                    not_sent=True,
+                ),
+            )
         return {
             "symbol": order_data.get("symbol", "Unknown"),
             "status": "error",
@@ -174,17 +235,39 @@ def place_single_order(
         }
     except Exception as e:
         logger.exception(f"Error placing order for {order_data.get('symbol', 'Unknown')}: {e}")
+        message = (
+            UNANSWERED_ORDER_MESSAGE
+            if unanswered
+            else "Failed to place order due to internal error"
+        )
+        if tracked is not None:
+            # The broker call was entered. An exception here does not prove the
+            # order never arrived, so the reservation stays pending.
+            return child_result(
+                order_data,
+                conclude(
+                    tracked.scope,
+                    order_data,
+                    broker_success=False,
+                    orderid=None,
+                    message=message,
+                    http_status=502 if unanswered else 500,
+                    uncertain=True,
+                ),
+            )
         return {
             "symbol": order_data.get("symbol", "Unknown"),
             "status": "error",
-            "message": UNANSWERED_ORDER_MESSAGE
-            if unanswered
-            else "Failed to place order due to internal error",
+            "message": message,
         }
 
 
 def process_basket_order_with_auth(
-    basket_data: dict[str, Any], auth_token: str, broker: str, original_data: dict[str, Any]
+    basket_data: dict[str, Any],
+    auth_token: str,
+    broker: str,
+    original_data: dict[str, Any],
+    session_identity: tuple[str | None, str | None, str | None] | None = None,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Process a basket order using provided auth token.
@@ -231,16 +314,13 @@ def process_basket_order_with_auth(
             from services.quotes_service import get_multiquotes
 
             unique_symbols = {
-                (o.get("symbol"), o.get("exchange")) for o in sorted_orders
+                (o.get("symbol"), o.get("exchange"))
+                for o in sorted_orders
                 if o.get("symbol") and o.get("exchange")
             }
             if unique_symbols:
-                symbols_list = [
-                    {"symbol": s, "exchange": e} for s, e in unique_symbols
-                ]
-                success_mq, mq_response, _ = get_multiquotes(
-                    symbols=symbols_list, api_key=api_key
-                )
+                symbols_list = [{"symbol": s, "exchange": e} for s, e in unique_symbols]
+                success_mq, mq_response, _ = get_multiquotes(symbols=symbols_list, api_key=api_key)
                 if success_mq and "results" in mq_response:
                     for result in mq_response["results"]:
                         sym = result.get("symbol")
@@ -248,9 +328,7 @@ def process_basket_order_with_auth(
                         data = result.get("data")
                         if sym and exch and data:
                             quote_cache[(sym, exch)] = data
-                    logger.info(
-                        f"Pre-fetched {len(quote_cache)} quotes for sandbox basket order"
-                    )
+                    logger.info(f"Pre-fetched {len(quote_cache)} quotes for sandbox basket order")
         except Exception as e:
             logger.debug(f"Multiquotes pre-fetch failed, falling back to per-order fetch: {e}")
 
@@ -273,15 +351,41 @@ def process_basket_order_with_auth(
                 continue
 
             # Look up pre-fetched quote for this symbol
-            prefetched = quote_cache.get(
-                (order.get("symbol"), order.get("exchange"))
-            )
+            prefetched = quote_cache.get((order.get("symbol"), order.get("exchange")))
+
+            tracked = None
+            if order_with_auth.get("position_ref") or order_with_auth.get("client_order_id"):
+                tracked = prepare(api_key, order_with_auth, identity=session_identity)
+                if tracked.kind != "send":
+                    replayed = child_result(order_with_auth, tracked)
+                    replayed["batch_order"] = True
+                    replayed["is_last_order"] = i == total_orders - 1
+                    analyze_results.append(replayed)
+                    continue
 
             # Place order in sandbox with pre-fetched quote
             success, response, status_code = sandbox_place_order(
-                order_with_auth, api_key, {"apikey": api_key, "order_type": "basket"},
+                order_with_auth,
+                api_key,
+                {"apikey": api_key, "order_type": "basket"},
                 prefetched_quote=prefetched,
             )
+
+            if tracked is not None:
+                outcome = conclude(
+                    tracked.scope,
+                    order_with_auth,
+                    broker_success=bool(success and response.get("orderid")),
+                    orderid=response.get("orderid") if success else None,
+                    message=None if success else response.get("message", "Order placement failed"),
+                    http_status=status_code,
+                    uncertain=False,
+                )
+                recorded = child_result(order_with_auth, outcome)
+                recorded["batch_order"] = True
+                recorded["is_last_order"] = i == total_orders - 1
+                analyze_results.append(recorded)
+                continue
 
             if success:
                 analyze_results.append(
@@ -311,17 +415,19 @@ def process_basket_order_with_auth(
         analyzer_request["api_type"] = "basketorder"
 
         successful_orders = sum(1 for r in analyze_results if r.get("status") == "success")
-        bus.publish(BasketCompletedEvent(
-            mode="analyze",
-            api_type="basketorder",
-            strategy=basket_data.get("strategy", ""),
-            results=analyze_results,
-            successful=successful_orders,
-            total=total_orders,
-            request_data=analyzer_request,
-            response_data=response_data,
-            api_key=basket_data.get("apikey", ""),
-        ))
+        bus.publish(
+            BasketCompletedEvent(
+                mode="analyze",
+                api_type="basketorder",
+                strategy=basket_data.get("strategy", ""),
+                results=analyze_results,
+                successful=successful_orders,
+                total=total_orders,
+                request_data=analyzer_request,
+                response_data=response_data,
+                api_key=basket_data.get("apikey", ""),
+            )
+        )
 
         return True, response_data, 200
 
@@ -329,14 +435,16 @@ def process_basket_order_with_auth(
     broker_module = import_broker_module(broker)
     if broker_module is None:
         error_response = {"status": "error", "message": "Broker-specific module not found"}
-        bus.publish(OrderFailedEvent(
-            mode="live",
-            api_type="basketorder",
-            request_data=basket_request_data,
-            response_data=error_response,
-            error_message="Broker-specific module not found",
-            api_key=basket_data.get("apikey", ""),
-        ))
+        bus.publish(
+            OrderFailedEvent(
+                mode="live",
+                api_type="basketorder",
+                request_data=basket_request_data,
+                response_data=error_response,
+                error_message="Broker-specific module not found",
+                api_key=basket_data.get("apikey", ""),
+            )
+        )
         return False, error_response, 404
 
     # Sort orders to prioritize BUY orders before SELL orders
@@ -352,8 +460,7 @@ def process_basket_order_with_auth(
 
     # Prepare all orders with auth fields (BUY first, then SELL)
     orders_with_auth = [
-        {**order, "apikey": api_key, "strategy": basket_data["strategy"]}
-        for order in sorted_orders
+        {**order, "apikey": api_key, "strategy": basket_data["strategy"]} for order in sorted_orders
     ]
 
     # Place orders concurrently in batches of 10 with 1s delay between batches
@@ -369,7 +476,13 @@ def process_basket_order_with_auth(
         with ThreadPoolExecutor(max_workers=len(batch)) as executor:
             future_to_order = {
                 executor.submit(
-                    place_single_order, order_data, broker_module, auth_token, total_orders, batch_start + idx
+                    place_single_order,
+                    order_data,
+                    broker_module,
+                    auth_token,
+                    total_orders,
+                    batch_start + idx,
+                    session_identity,
                 ): order_data
                 for idx, order_data in enumerate(batch)
             }
@@ -383,17 +496,19 @@ def process_basket_order_with_auth(
     response_data = {"status": "success", "results": results}
 
     successful_orders = sum(1 for r in results if r.get("status") == "success")
-    bus.publish(BasketCompletedEvent(
-        mode="live",
-        api_type="basketorder",
-        strategy=basket_data.get("strategy", ""),
-        results=results,
-        successful=successful_orders,
-        total=len(results),
-        request_data=basket_request_data,
-        response_data=response_data,
-        api_key=original_data.get("apikey", ""),
-    ))
+    bus.publish(
+        BasketCompletedEvent(
+            mode="live",
+            api_type="basketorder",
+            strategy=basket_data.get("strategy", ""),
+            results=results,
+            successful=successful_orders,
+            total=len(results),
+            request_data=basket_request_data,
+            response_data=response_data,
+            api_key=original_data.get("apikey", ""),
+        )
+    )
 
     return True, response_data, 200
 
@@ -433,16 +548,28 @@ def place_basket_order(
         # Check if order should be routed to Action Center (semi-auto mode)
         from services.order_router_service import queue_order, should_route_to_pending
 
-        if should_route_to_pending(api_key, "basketorder"):
+        references_position = any(
+            order.get("position_ref") or order.get("client_order_id")
+            for order in basket_data.get("orders") or []
+        )
+        # Same as a single order: the request that reserves a position reference
+        # is the one that sends it, so confirmation cannot hold it.
+        if not references_position and should_route_to_pending(api_key, "basketorder"):
             return queue_order(api_key, original_data, "basketorder")
 
-        AUTH_TOKEN, broker_name = get_auth_token_broker(api_key)
+        AUTH_TOKEN, broker_name, account = get_session_identity(api_key)
         if AUTH_TOKEN is None:
             error_response = {"status": "error", "message": "Invalid openalgo apikey"}
             # Skip logging for invalid API keys to prevent database flooding
             return False, error_response, 403
 
-        return process_basket_order_with_auth(basket_data, AUTH_TOKEN, broker_name, original_data)
+        return process_basket_order_with_auth(
+            basket_data,
+            AUTH_TOKEN,
+            broker_name,
+            original_data,
+            (AUTH_TOKEN, broker_name, account),
+        )
 
     # Case 2: Direct internal call with auth_token and broker
     elif auth_token and broker:

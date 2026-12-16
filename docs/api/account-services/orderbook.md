@@ -108,6 +108,9 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 | product | string | MIS, CNC, NRML |
 | order_status | string | Current order status |
 | timestamp | string | Order placement time |
+| strategy | string | Present when this account stored a mapping for the order |
+| position_ref | string | Present with strategy, for the same mapping |
+| client_order_id | string | Present with strategy, for the same mapping |
 
 ### Statistics Object Fields
 
@@ -132,6 +135,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 ## Notes
 
 - Returns **all orders for the current day**
+- `strategy`, `position_ref`, and `client_order_id` are added only when OpenAlgo stored them for the logged-in user, brokerage account, and the current live or analyzer mode. Other orders are unchanged. The position book stays the account net and does not carry these fields.
 - Includes completed, cancelled, and rejected orders
 - **Statistics** provide a quick summary
 - Use order IDs for modify/cancel operations

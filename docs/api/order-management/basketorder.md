@@ -115,6 +115,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/basketorder \
 |-----------|-------------|-------------------|---------------|
 | apikey | Your OpenAlgo API key | Mandatory | - |
 | strategy | Strategy identifier | Mandatory | - |
+| position_ref | Position reference applied to each order that does not set its own. Requires a client order id on those orders. | Optional | omitted |
 | orders | Array of order objects | Mandatory | - |
 
 ### Order Object Fields
@@ -129,6 +130,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/basketorder \
 | product | Product type: MIS, CNC, NRML | Optional | MIS |
 | price | Order price (for LIMIT orders) | Optional | 0 |
 | trigger_price | Trigger price (for SL orders) | Optional | 0 |
+| position_ref | Position reference for this order. Overrides the basket value. Requires client_order_id. | Optional | basket position_ref |
+| client_order_id | Id for this order within its position. Must be unique in the basket. | Optional | omitted |
 
 ## Response Fields
 
@@ -142,13 +145,19 @@ curl -X POST http://127.0.0.1:5000/api/v1/basketorder \
 | Field | Type | Description |
 |-------|------|-------------|
 | symbol | string | Trading symbol |
-| status | string | "success" or "error" |
-| orderid | string | Order ID from broker (on success) |
-| message | string | Error message (on failure) |
+| status | string | "success", "error", "pending", or "unresolved" |
+| orderid | string | Order ID from broker (on success, and on unresolved) |
+| position_ref | string | Present when this order named a position |
+| client_order_id | string | Present when this order named a position |
+| message | string | Error, pending, or unresolved explanation |
 
 ## Child outcomes
 
-Inspect every child result, even when the batch HTTP request succeeds. If a child reports that the connection dropped after sending and the order may have been placed, reconcile that child with the broker order book before retrying it. Resending the whole batch can duplicate successful or ambiguously acknowledged orders. See [order outcomes](../README.md#order-outcomes-and-retries).
+Inspect every child result, even when the batch HTTP request succeeds. A child can be `pending` or `unresolved` while the basket itself is `success`. `pending` means that client order id was already submitted and the result is not stored yet, including when the broker call raised before an outcome was stored. The reservation is kept, because the broker may already have that child. `unresolved` means the broker accepted that child and returned `orderid`, but the mapping was not stored. Do not send either child again. A later basket that repeats a client order id returns the stored or pending result for that child and sends only the children that have not been reserved.
+
+If a child reports that the connection dropped after sending and the order may have been placed, reconcile that child with the broker order book before retrying it. Resending the whole batch can duplicate successful or ambiguously acknowledged orders. See [order outcomes](../README.md#order-outcomes-and-retries).
+
+Two orders in one basket cannot share a client order id. A basket that names a position is placed immediately and is not held for confirmation.
 
 ## Notes
 

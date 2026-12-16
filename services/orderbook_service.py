@@ -1,8 +1,9 @@
 import importlib
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
-from database.auth_db import get_auth_token_broker
+from database.auth_db import get_session_identity
 from services.broker_busy import BrokerBusyError, broker_busy_result
+from services.order_correlation_service import attach_correlations
 from utils.logging import get_logger
 
 # Initialize logger
@@ -76,6 +77,16 @@ def format_statistics(stats):
     return stats
 
 
+def _attach_correlations(payload, original_data, session_identity=None):
+    """Add a stored position reference onto order rows for this session."""
+    if not isinstance(payload, dict):
+        return
+    data = payload.get("data")
+    orders = data.get("orders") if isinstance(data, dict) else None
+    if isinstance(orders, list):
+        attach_correlations(orders, (original_data or {}).get("apikey"), identity=session_identity)
+
+
 def import_broker_module(broker_name: str) -> dict[str, Any] | None:
     """
     Dynamically import the broker-specific order modules.
@@ -103,7 +114,10 @@ def import_broker_module(broker_name: str) -> dict[str, Any] | None:
 
 
 def get_orderbook_with_auth(
-    auth_token: str, broker: str, original_data: dict[str, Any] = None
+    auth_token: str,
+    broker: str,
+    original_data: dict[str, Any] = None,
+    session_identity: tuple[str | None, str | None, str | None] | None = None,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Get order book details using provided auth token.
@@ -138,7 +152,10 @@ def get_orderbook_with_auth(
                 400,
             )
 
-        return sandbox_get_orderbook(api_key, original_data)
+        success, response, status_code = sandbox_get_orderbook(api_key, original_data)
+        if success:
+            _attach_correlations(response, original_data, session_identity)
+        return success, response, status_code
 
     broker_funcs = import_broker_module(broker)
     if broker_funcs is None:
@@ -166,15 +183,13 @@ def get_orderbook_with_auth(
         # Format numeric values to 2 decimal places
         formatted_orders = format_order_data(order_data)
         formatted_stats = format_statistics(order_stats)
+        payload = {
+            "status": "success",
+            "data": {"orders": formatted_orders, "statistics": formatted_stats},
+        }
+        _attach_correlations(payload, original_data, session_identity)
 
-        return (
-            True,
-            {
-                "status": "success",
-                "data": {"orders": formatted_orders, "statistics": formatted_stats},
-            },
-            200,
-        )
+        return True, payload, 200
     except BrokerBusyError as e:
         # Raised only under the gthread worker, when the broker's rate limit
         # would have kept this request waiting too long.
@@ -204,11 +219,13 @@ def get_orderbook(
     """
     # Case 1: API-based authentication
     if api_key and not (auth_token and broker):
-        AUTH_TOKEN, broker_name = get_auth_token_broker(api_key)
+        AUTH_TOKEN, broker_name, account = get_session_identity(api_key)
         if AUTH_TOKEN is None:
             return False, {"status": "error", "message": "Invalid openalgo apikey"}, 403
         original_data = {"apikey": api_key}
-        return get_orderbook_with_auth(AUTH_TOKEN, broker_name, original_data)
+        return get_orderbook_with_auth(
+            AUTH_TOKEN, broker_name, original_data, (AUTH_TOKEN, broker_name, account)
+        )
 
     # Case 2: Direct internal call with auth_token and broker
     elif auth_token and broker:

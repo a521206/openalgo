@@ -87,6 +87,9 @@ curl -X POST http://127.0.0.1:5000/api/v1/tradebook \
 | product | string | MIS, CNC, NRML |
 | timestamp | string | Trade execution time |
 | trade_value | number | Total trade value (quantity × price) |
+| strategy | string | Present when this account stored a mapping for the order |
+| position_ref | string | Present with strategy, for the same mapping |
+| client_order_id | string | Present with strategy, for the same mapping |
 
 ## Notes
 
@@ -95,6 +98,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/tradebook \
 - **trade_value** is the monetary value of the trade
 - Use for trade reconciliation and P&L calculation
 - Timestamp representation and row ordering are broker-dependent. Zerodha uses the fill timestamp, falling back to order timestamp if the fill time is absent; do not assume `orderid` uniquely identifies a fill
+- `strategy`, `position_ref`, and `client_order_id` are copied from the stored order mapping for this user, brokerage account, and live or analyzer mode. A fill keeps the broker `orderid` and `tradeid`. Fills with no mapping are unchanged. Strategy attribution is not on the position book.
 
 ## Difference: OrderBook vs TradeBook
 
