@@ -12,14 +12,15 @@ import pytest
 # before collection. Those mocks are not packages, so importing the order
 # path fails, and the service under test would be the mock. Put the real
 # modules back for this file.
-for _name in [
-    key
-    for key in list(sys.modules)
-    if key in {"argon2", "cryptography"}
-    or key.startswith("argon2.")
-    or key.startswith("cryptography.")
-]:
-    del sys.modules[_name]
+if not hasattr(sys.modules.get("cryptography"), "__path__"):
+    for _name in [
+        key
+        for key in list(sys.modules)
+        if key in {"argon2", "cryptography"}
+        or key.startswith("argon2.")
+        or key.startswith("cryptography.")
+    ]:
+        del sys.modules[_name]
 import argon2.exceptions  # noqa: E402,F401
 import cryptography.fernet  # noqa: E402,F401
 import cryptography.hazmat.primitives  # noqa: E402,F401
@@ -82,7 +83,7 @@ from services.tradebook_service import get_tradebook_with_auth  # noqa: E402
 OWNER = "corr-test-user"
 
 
-def _scope(account="ACC1", mode="live", owner=OWNER):
+def _scope(account="stable-account-id", mode="live", owner=OWNER):
     return OrderScope(owner=owner, broker="zerodha", account=account, mode=mode)
 
 
@@ -127,8 +128,8 @@ def correlation_db():
 def _patch_identity(monkeypatch, account="ACC1", mode_live=True):
     monkeypatch.setattr("services.order_correlation_service.verify_api_key", lambda _key: OWNER)
     monkeypatch.setattr(
-        "services.order_correlation_service.get_session_identity",
-        lambda _key: ("token", "zerodha", account),
+        "services.order_correlation_service.get_session_identity_with_account_id",
+        lambda _key: ("token", "zerodha", account, "stable-account-id"),
     )
     monkeypatch.setattr(
         "services.order_correlation_service.get_analyze_mode", lambda: not mode_live
@@ -165,6 +166,52 @@ def test_omitting_the_reference_leaves_the_order_unchanged():
     )
     assert "position_ref" not in loaded
     assert "client_order_id" not in loaded
+
+
+def test_authenticated_scope_uses_stable_account_id_with_legacy_lookup(monkeypatch):
+    _patch_identity(monkeypatch, account="BROKER-ACCOUNT-1")
+
+    from services.order_correlation_service import scope_for
+
+    scope = scope_for("test-key")
+
+    assert scope.account == "stable-account-id"
+    assert scope.legacy_account == "BROKER-ACCOUNT-1"
+
+
+def test_order_with_wrong_openalgo_account_id_is_refused(monkeypatch):
+    _patch_identity(monkeypatch)
+    order = _order("wrong-account")
+    order["broker_account_id"] = "different-account-id"
+
+    result = prepare("test-key", order)
+
+    assert result.kind == "mismatch"
+    assert "does not match" in result.message
+
+
+def test_stable_scope_replays_matching_legacy_account_correlation(correlation_db):
+    legacy_scope = _scope(account="BROKER-ACCOUNT-1")
+    stable_scope = OrderScope(
+        owner=OWNER, broker="zerodha", account="stable-account-id", mode="live",
+        legacy_account="BROKER-ACCOUNT-1",
+    )
+    reserved = corr.reserve_client_order(
+        legacy_scope, strategy="Paper", position_ref="legacy-pos", client_order_id="legacy-client",
+    )
+    assert reserved.kind == "reserved"
+    assert corr.store_outcome(
+        legacy_scope, position_ref="legacy-pos", client_order_id="legacy-client",
+        status=corr.STATUS_ACKNOWLEDGED, orderid="legacy-order",
+    ) == corr.STATUS_ACKNOWLEDGED
+
+    replay = corr.reserve_client_order(
+        stable_scope, strategy="Paper", position_ref="legacy-pos", client_order_id="legacy-client",
+    )
+
+    assert replay.kind == "replay"
+    assert replay.view.orderid == "legacy-order"
+    assert corr.correlations_for_orders(stable_scope, ["legacy-order"])["legacy-order"].client_order_id == "legacy-client"
 
 
 def test_a_position_reference_requires_a_client_order_id():
@@ -554,8 +601,8 @@ def test_books_keep_each_account_and_mode_on_its_own_mapping(correlation_db, mon
 
     def show(account, analyze_on):
         monkeypatch.setattr(
-            "services.order_correlation_service.get_session_identity",
-            lambda _key: ("token", "zerodha", account),
+            "services.order_correlation_service.get_session_identity_with_account_id",
+            lambda _key: ("token", "zerodha", account, "stable-account-id"),
         )
         monkeypatch.setattr(
             "services.order_correlation_service.get_analyze_mode", lambda: analyze_on
@@ -599,8 +646,8 @@ def test_orderbook_and_tradebook_attach_only_the_callers_mapping(correlation_db,
     monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
     monkeypatch.setattr("services.order_correlation_service.verify_api_key", lambda _key: OWNER)
     monkeypatch.setattr(
-        "services.order_correlation_service.get_session_identity",
-        lambda _key: ("token", "zerodha", "ACC1"),
+        "services.order_correlation_service.get_session_identity_with_account_id",
+        lambda _key: ("token", "zerodha", "ACC1", "stable-account-id"),
     )
     monkeypatch.setattr("services.order_correlation_service.get_analyze_mode", lambda: False)
     monkeypatch.setattr(
@@ -653,7 +700,7 @@ def test_book_correlation_uses_the_dispatch_session_snapshot(correlation_db, mon
     monkeypatch.setattr("services.order_correlation_service.verify_api_key", lambda _key: OWNER)
     monkeypatch.setattr("services.order_correlation_service.get_analyze_mode", lambda: False)
     monkeypatch.setattr(
-        "services.order_correlation_service.get_session_identity",
+        "services.order_correlation_service.get_session_identity_with_account_id",
         lambda _key: (_ for _ in ()).throw(AssertionError("session was re-read")),
     )
 

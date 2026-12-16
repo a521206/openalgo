@@ -8,7 +8,7 @@ when that outcome is not stored yet, and is not sent again.
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
-from database.auth_db import get_session_identity, verify_api_key
+from database.auth_db import get_session_identity_with_account_id, verify_api_key
 from database.order_correlation_db import (
     STATUS_ACKNOWLEDGED,
     STATUS_PENDING,
@@ -28,6 +28,7 @@ class OrderData(TypedDict, total=False):
     strategy: str
     position_ref: str
     client_order_id: str
+    broker_account_id: str
     symbol: str
     exchange: str
     product: str
@@ -53,18 +54,20 @@ UNRESOLVED_MESSAGE = (
     "Reconcile it from the order book before placing it again."
 )
 MISMATCH_MESSAGE = "This position is already linked to another strategy."
+ACCOUNT_ID_MISMATCH_MESSAGE = "The authenticated OpenAlgo account does not match the configured account ID."
 NO_SESSION_MESSAGE = "Log in to your broker before placing an order for this position."
 RESERVE_FAILED_MESSAGE = "This order could not be reserved. Place it again."
 
 
 @dataclass(frozen=True)
 class OrderScope:
-    """The authenticated user, brokerage account, and mode of one order."""
+    """The authenticated user, stable brokerage account, and order mode."""
 
     owner: str
     broker: str
     account: str
     mode: str
+    legacy_account: str | None = None
 
 
 @dataclass
@@ -85,7 +88,7 @@ def scope_for(
     api_key: str | None,
     *,
     force_live: bool = False,
-    identity: tuple[str | None, str | None, str | None] | None = None,
+    identity: tuple[str | None, ...] | None = None,
 ) -> OrderScope | None:
     """The scope of this API key's broker session, or None when there is none."""
     if not api_key:
@@ -93,15 +96,21 @@ def scope_for(
     owner = verify_api_key(api_key)
     if not owner:
         return None
-    _token, broker, account = identity or get_session_identity(api_key)
-    if not broker:
+    session_identity = identity or get_session_identity_with_account_id(api_key)
+    if len(session_identity) >= 4:
+        _token, broker, legacy_account, account_id = session_identity[:4]
+    else:
+        _token, broker, legacy_account = session_identity
+        account_id = legacy_account
+    if not broker or not account_id:
         return None
     mode = "live" if force_live or not get_analyze_mode() else "analyze"
     return OrderScope(
         owner=str(owner),
         broker=str(broker),
-        account=str(account or ""),
+        account=str(account_id),
         mode=mode,
+        legacy_account=str(legacy_account) if legacy_account else None,
     )
 
 
@@ -114,7 +123,7 @@ def prepare(
     order: OrderData,
     *,
     force_live: bool = False,
-    identity: tuple[str | None, str | None, str | None] | None = None,
+    identity: tuple[str | None, ...] | None = None,
 ) -> Outcome:
     """Reserve this order, or return the outcome that should be replayed.
 
@@ -138,6 +147,12 @@ def prepare(
             http_status=400,
             position_ref=position_ref,
             client_order_id=client_order_id,
+        )
+    expected_account_id = order.get("broker_account_id")
+    if expected_account_id and str(expected_account_id) != scope.account:
+        return Outcome(
+            kind="mismatch", scope=scope, message=ACCOUNT_ID_MISMATCH_MESSAGE,
+            http_status=409, position_ref=position_ref, client_order_id=client_order_id,
         )
     result = reserve_client_order(
         scope,
@@ -345,7 +360,7 @@ def attach_correlations(
     rows: list[dict[str, Any]],
     api_key: str | None,
     *,
-    identity: tuple[str | None, str | None, str | None] | None = None,
+    identity: tuple[str | None, ...] | None = None,
 ) -> None:
     """Add strategy, position_ref, and client_order_id where this scope stored them.
 

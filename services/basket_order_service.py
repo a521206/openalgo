@@ -4,7 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
-from database.auth_db import get_session_identity
+from database.auth_db import get_session_identity_with_account_id
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, BasketCompletedEvent, OrderFailedEvent
 from services.order_correlation_service import child_result, conclude, prepare
@@ -123,7 +123,7 @@ def place_single_order(
     auth_token: str,
     total_orders: int,
     order_index: int,
-    session_identity: tuple[str | None, str | None, str | None] | None = None,
+    session_identity: tuple[str | None, ...] | None = None,
 ) -> dict[str, Any]:
     """
     Place a single order (no per-order event emission - summary event emitted at end)
@@ -267,7 +267,7 @@ def process_basket_order_with_auth(
     auth_token: str,
     broker: str,
     original_data: dict[str, Any],
-    session_identity: tuple[str | None, str | None, str | None] | None = None,
+    session_identity: tuple[str | None, ...] | None = None,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Process a basket order using provided auth token.
@@ -362,6 +362,7 @@ def process_basket_order_with_auth(
                     replayed["is_last_order"] = i == total_orders - 1
                     analyze_results.append(replayed)
                     continue
+                order_with_auth.pop("broker_account_id", None)
 
             # Place order in sandbox with pre-fetched quote
             success, response, status_code = sandbox_place_order(
@@ -557,7 +558,7 @@ def place_basket_order(
         if not references_position and should_route_to_pending(api_key, "basketorder"):
             return queue_order(api_key, original_data, "basketorder")
 
-        AUTH_TOKEN, broker_name, account = get_session_identity(api_key)
+        AUTH_TOKEN, broker_name, account, account_id = get_session_identity_with_account_id(api_key)
         if AUTH_TOKEN is None:
             error_response = {"status": "error", "message": "Invalid openalgo apikey"}
             # Skip logging for invalid API keys to prevent database flooding
@@ -568,7 +569,7 @@ def place_basket_order(
             AUTH_TOKEN,
             broker_name,
             original_data,
-            (AUTH_TOKEN, broker_name, account),
+            (AUTH_TOKEN, broker_name, account, account_id),
         )
 
     # Case 2: Direct internal call with auth_token and broker

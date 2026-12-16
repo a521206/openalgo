@@ -59,6 +59,7 @@ MIGRATIONS = [
     # Legacy migrations (for users upgrading from older versions)
     ("add_feed_token.py", "Feed Token Support"),
     ("add_user_id.py", "User ID Column"),
+    ("migrate_broker_account_id.py", "Stable Brokerage Account ID"),
     # Core feature migrations
     ("migrate_telegram_bot.py", "Telegram Bot Integration"),
     ("migrate_smtp_simple.py", "SMTP Configuration"),
@@ -117,6 +118,7 @@ REQUIRED_MIGRATIONS = frozenset(
         "migrate_password_reset_grants.py",
         # Placement reserves into these tables before it sends an order.
         "migrate_order_correlation.py",
+        "migrate_broker_account_id.py",
     }
 )
 

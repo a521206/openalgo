@@ -5,6 +5,7 @@ import os
 import threading
 from dataclasses import dataclass
 from datetime import datetime
+from uuid import uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -21,6 +22,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    inspect,
+    text,
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -236,6 +239,7 @@ class Auth(Base):
     )  # Make it nullable as not all brokers will provide this
     broker = Column(String(20), nullable=False)
     user_id = Column(String(255), nullable=True)  # Add user_id column
+    account_id = Column(String(36), unique=True, nullable=True)
     is_revoked = Column(Boolean, default=False)
 
     # Samco 2FA fields
@@ -752,6 +756,26 @@ def init_db():
         ensure_session_revocation_columns()
     except Exception:
         logger.exception("Could not add the new session sign-out column")
+    try:
+        ensure_account_id_column()
+    except Exception:
+        logger.exception("Could not add stable brokerage account IDs")
+
+
+def ensure_account_id_column(target_engine=None):
+    """Add stable IDs to current authenticated accounts; do not infer old aliases."""
+    target_engine = target_engine or engine
+    inspector = inspect(target_engine)
+    if "account_id" not in {column["name"] for column in inspector.get_columns("auth")}:
+        with target_engine.begin() as connection:
+            connection.execute(text("ALTER TABLE auth ADD COLUMN account_id VARCHAR(36)"))
+    with target_engine.begin() as connection:
+        rows = connection.execute(text("SELECT id FROM auth WHERE account_id IS NULL OR account_id = ''")).all()
+        for (row_id,) in rows:
+            connection.execute(
+                text("UPDATE auth SET account_id = :account_id WHERE id = :id"),
+                {"account_id": str(uuid4()), "id": row_id},
+            )
 
 
 def safe_decrypt_token(value):
@@ -879,6 +903,7 @@ def _store_auth(name, auth_token, broker, feed_token, user_id, revoke):
     encrypted_feed_token = encrypt_token(feed_token) if feed_token else None
 
     auth_obj = Auth.query.filter_by(name=name).first()
+    account_id = auth_obj.account_id if auth_obj is not None else None
 
     # Decide whether the broker session MATERIALLY changed. A multi-device /
     # multi-session login re-persists the SAME token (the login path resumes an
@@ -903,14 +928,23 @@ def _store_auth(name, auth_token, broker, feed_token, user_id, revoke):
             prev_token != auth_token
             or prev_feed != feed_token
             or auth_obj.broker != broker
+            or auth_obj.user_id != user_id
             or bool(auth_obj.is_revoked) != bool(revoke)
         )
+        account_identity_changed = not revoke and (
+            auth_obj.broker != broker
+            or (auth_obj.user_id is not None and user_id is not None and auth_obj.user_id != user_id)
+            or (token_changed and (auth_obj.user_id is None or user_id is None))
+        )
+        if not account_id or account_identity_changed:
+            account_id = str(uuid4())
 
     if auth_obj:
         auth_obj.auth = encrypted_token
         auth_obj.feed_token = encrypted_feed_token
         auth_obj.broker = broker
         auth_obj.user_id = user_id
+        auth_obj.account_id = account_id
         auth_obj.is_revoked = revoke
     else:
         auth_obj = Auth(
@@ -919,6 +953,7 @@ def _store_auth(name, auth_token, broker, feed_token, user_id, revoke):
             feed_token=encrypted_feed_token,
             broker=broker,
             user_id=user_id,
+            account_id=str(uuid4()),
             is_revoked=revoke,
         )
         db_session.add(auth_obj)
@@ -1650,8 +1685,8 @@ def _auth_token_broker(provided_api_key, include_feed_token=False):
         return (None, None, None) if include_feed_token else (None, None)
 
 
-def get_session_identity(provided_api_key):
-    """(token, broker, account) of the API key's stored session, from one read of its row.
+def get_session_identity_with_account_id(provided_api_key):
+    """(token, broker, account, stable account ID) from one authenticated row read.
 
     For a call held to a known broker account (the strategy module): the
     token, its broker and the account the login recorded come from the same
@@ -1660,27 +1695,51 @@ def get_session_identity(provided_api_key):
     the broker's login records none.
 
     Returns:
-        tuple: (None, None, None) when there is no usable session.
+        tuple: four None values when there is no usable session.
     """
     username = verify_api_key(provided_api_key)
     if not username:
-        return None, None, None
+        return None, None, None, None
 
     def read():
         try:
             row = Auth.query.populate_existing().filter_by(name=username).first()
             if row is None or row.is_revoked or not row.auth or not row.broker:
-                return (None, None, None), None, None, None
+                return (None, None, None, None), None, None, None, None
             token = decrypt_token(row.auth)
             account = str(row.user_id).strip() if row.user_id else None
         except Exception:
             logger.exception("Could not read the stored broker session")
-            return (None, None, None), None, None, None
+            return (None, None, None, None), None, None, None, None
         if not token:
-            return (None, None, None), None, None, None
-        return (token, row.broker, account or None), token, row.broker, account or None
+            return (None, None, None, None), None, None, None, None
+        return (token, row.broker, account or None, row.account_id), token, row.broker, account or None, row.account_id
 
-    return _read_coherently(read, (None, None, None))
+    return _read_coherently(read, (None, None, None, None))
+
+
+def get_session_identity(provided_api_key):
+    """Backward-compatible (token, broker, external account) session identity."""
+    return get_session_identity_with_account_id(provided_api_key)[:3]
+
+
+def get_session_account_identity(provided_api_key):
+    """Return the authenticated broker session's stable OpenAlgo account ID."""
+    username = verify_api_key(provided_api_key)
+    if not username:
+        return None, None
+
+    def read():
+        try:
+            row = Auth.query.populate_existing().filter_by(name=username).first()
+            if row is None or row.is_revoked or not row.auth or not row.broker or not row.account_id:
+                return None, None
+            return row.account_id, row.broker
+        except Exception:
+            logger.exception("Could not read the authenticated OpenAlgo account identity")
+            return None, None
+
+    return _read_coherently(read, (None, None))
 
 
 def get_order_mode(user_id):

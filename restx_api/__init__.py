@@ -12,6 +12,7 @@ api = Api(
 
 # Import namespaces
 from .analyzer import api as analyzer_ns
+from .account_identity import api as account_ns
 from .basket_order import api as basket_order_ns
 from .cancel_all_order import api as cancel_all_order_ns
 from .cancel_gtt_order import api as cancel_gtt_order_ns
@@ -65,6 +66,7 @@ from .whatsapp_bot import api as whatsapp_ns
 
 # Add namespaces
 api.add_namespace(place_order_ns, path="/placeorder")
+api.add_namespace(account_ns, path="/account")
 api.add_namespace(place_smart_order_ns, path="/placesmartorder")
 api.add_namespace(modify_order_ns, path="/modifyorder")
 api.add_namespace(cancel_order_ns, path="/cancelorder")

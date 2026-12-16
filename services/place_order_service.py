@@ -4,7 +4,7 @@ import math
 from decimal import Decimal
 from typing import Any, Optional
 
-from database.auth_db import get_session_identity
+from database.auth_db import get_session_identity_with_account_id
 from database.settings_db import get_analyze_mode
 from database.symbol import SymToken, db_session
 from events import AnalyzerErrorEvent, OrderFailedEvent, OrderPlacedEvent
@@ -207,7 +207,7 @@ def place_order_with_auth(
     emit_event: bool = True,
     prefetched_quote: dict[str, Any] | None = None,
     force_live: bool = False,
-    session_identity: tuple[str | None, str | None, str | None] | None = None,
+    session_identity: tuple[str | None, ...] | None = None,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Place an order using provided auth token.
@@ -258,6 +258,7 @@ def place_order_with_auth(
         )
         if tracked.kind != "send":
             return finish_response(tracked)
+        order_data.pop("broker_account_id", None)
 
     def _finish(success, body, code, *, uncertain=False, orderid=None, not_sent=False):
         if tracked is None:
@@ -530,7 +531,7 @@ def place_order(
 
     # Case 1: API-based authentication
     if api_key and not (auth_token and broker):
-        AUTH_TOKEN, broker_name, account = get_session_identity(api_key)
+        AUTH_TOKEN, broker_name, account, account_id = get_session_identity_with_account_id(api_key)
         if AUTH_TOKEN is None:
             error_response = {"status": "error", "message": "Invalid openalgo apikey"}
             # Skip logging for invalid API keys to prevent database flooding
@@ -543,7 +544,7 @@ def place_order(
             original_data,
             emit_event,
             prefetched_quote,
-            session_identity=(AUTH_TOKEN, broker_name, account),
+            session_identity=(AUTH_TOKEN, broker_name, account, account_id),
         )
 
     # Case 2: Direct internal call with auth_token and broker

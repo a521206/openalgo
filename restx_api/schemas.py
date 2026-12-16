@@ -60,6 +60,7 @@ def _coerce_quantity_to_int(data: dict[str, Any]) -> dict[str, Any]:
 class OrderSchema(Schema):
     apikey = fields.Str(required=True, validate=validate.Length(min=1, max=256))
     strategy = fields.Str(required=True)
+    broker_account_id = fields.Str(required=False, allow_none=True, missing=None, validate=validate.Length(max=64))
     exchange = fields.Str(required=True, validate=validate.OneOf(VALID_EXCHANGES))
     symbol = fields.Str(required=True)
     action = fields.Str(required=True, validate=validate.OneOf(["BUY", "SELL", "buy", "sell"]))
@@ -193,6 +194,7 @@ class BasketOrderItemSchema(Schema):
     exchange = fields.Str(required=True, validate=validate.OneOf(VALID_EXCHANGES))
     symbol = fields.Str(required=True)
     action = fields.Str(required=True, validate=validate.OneOf(["BUY", "SELL", "buy", "sell"]))
+    broker_account_id = fields.Str(required=False, allow_none=True, missing=None, validate=validate.Length(max=64))
     quantity = fields.Float(
         required=True,
         validate=validate.Range(

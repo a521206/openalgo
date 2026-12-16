@@ -7,6 +7,7 @@ databases - resetting funds and creating orders in live sandbox state. The
 credentials below are still setdefault(), since those are only placeholders.
 """
 
+import atexit
 import os
 
 import pytest
@@ -128,6 +129,19 @@ def _isolate_openscript_state() -> None:
 
 
 _isolate_openscript_state()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Stop strategy children before pytest closes its captured output streams."""
+    from blueprints import python_strategy
+
+    was_disabled = python_strategy.logger.disabled
+    python_strategy.logger.disabled = True
+    try:
+        python_strategy.cleanup_on_exit()
+    finally:
+        python_strategy.logger.disabled = was_disabled
+    atexit.unregister(python_strategy.cleanup_on_exit)
 
 
 # A fake sleep for one module, never for the whole interpreter.

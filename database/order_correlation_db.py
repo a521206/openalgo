@@ -41,6 +41,9 @@ class OrderScope(Protocol):
     @property
     def mode(self) -> str: ...
 
+    @property
+    def legacy_account(self) -> str | None: ...
+
 
 
 BINDING_TABLE = "order_position_bindings"
@@ -275,6 +278,16 @@ def _reserve_once(
         )
         .one_or_none()
     )
+    legacy_account = scope.legacy_account
+    if binding is None and legacy_account and legacy_account != scope.account:
+        binding = (
+            db_session.query(OrderPositionBinding)
+            .filter_by(
+                owner=scope.owner, broker=scope.broker, account=legacy_account,
+                mode=scope.mode, position_ref=position_ref,
+            )
+            .one_or_none()
+        )
     if binding is None:
         db_session.add(
             OrderPositionBinding(
@@ -303,6 +316,15 @@ def _reserve_once(
         )
         .one_or_none()
     )
+    if existing is None and legacy_account and legacy_account != scope.account:
+        existing = (
+            db_session.query(OrderCorrelation)
+            .filter_by(
+                owner=scope.owner, broker=scope.broker, account=legacy_account,
+                mode=scope.mode, client_order_id=client_order_id,
+            )
+            .one_or_none()
+        )
     if existing is not None:
         view = _view(existing)
         db_session.rollback()
@@ -341,6 +363,15 @@ def _classify_conflict(
         )
         .one_or_none()
     )
+    if existing is None and scope.legacy_account and scope.legacy_account != scope.account:
+        existing = (
+            db_session.query(OrderCorrelation)
+            .filter_by(
+                owner=scope.owner, broker=scope.broker, account=scope.legacy_account,
+                mode=scope.mode, client_order_id=client_order_id,
+            )
+            .one_or_none()
+        )
     if existing is not None:
         return ReserveResult(kind="replay", view=_view(existing))
     binding = (
@@ -479,6 +510,15 @@ def load_correlation(
             )
             .one_or_none()
         )
+        if row is None and scope.legacy_account and scope.legacy_account != scope.account:
+            row = (
+                db_session.query(OrderCorrelation)
+                .filter_by(
+                    owner=scope.owner, broker=scope.broker, account=scope.legacy_account,
+                    mode=scope.mode, position_ref=position_ref, client_order_id=client_order_id,
+                )
+                .one_or_none()
+            )
         return _view(row) if row is not None else None
     except Exception:
         db_session.rollback()
@@ -508,7 +548,25 @@ def correlations_for_orders(
             )
             .all()
         )
-        return {row.orderid: _view(row) for row in rows if row.orderid}
+        correlations = {row.orderid: _view(row) for row in rows if row.orderid}
+        if scope.legacy_account and scope.legacy_account != scope.account:
+            legacy_rows = (
+                db_session.query(OrderCorrelation)
+                .filter(
+                    OrderCorrelation.owner == scope.owner,
+                    OrderCorrelation.broker == scope.broker,
+                    OrderCorrelation.account == scope.legacy_account,
+                    OrderCorrelation.mode == scope.mode,
+                    OrderCorrelation.orderid.in_(wanted),
+                    OrderCorrelation.status.in_(VISIBLE_STATUSES),
+                )
+                .all()
+            )
+            correlations.update(
+                (row.orderid, _view(row)) for row in legacy_rows
+                if row.orderid and row.orderid not in correlations
+            )
+        return correlations
     except Exception:
         db_session.rollback()
         logger.exception("Could not read order correlations")

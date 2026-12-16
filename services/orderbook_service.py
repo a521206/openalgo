@@ -1,7 +1,7 @@
 import importlib
 from typing import Any
 
-from database.auth_db import get_session_identity
+from database.auth_db import get_session_identity_with_account_id
 from services.broker_busy import BrokerBusyError, broker_busy_result
 from services.order_correlation_service import attach_correlations
 from utils.logging import get_logger
@@ -117,7 +117,7 @@ def get_orderbook_with_auth(
     auth_token: str,
     broker: str,
     original_data: dict[str, Any] = None,
-    session_identity: tuple[str | None, str | None, str | None] | None = None,
+    session_identity: tuple[str | None, ...] | None = None,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Get order book details using provided auth token.
@@ -219,12 +219,12 @@ def get_orderbook(
     """
     # Case 1: API-based authentication
     if api_key and not (auth_token and broker):
-        AUTH_TOKEN, broker_name, account = get_session_identity(api_key)
+        AUTH_TOKEN, broker_name, account, account_id = get_session_identity_with_account_id(api_key)
         if AUTH_TOKEN is None:
             return False, {"status": "error", "message": "Invalid openalgo apikey"}, 403
         original_data = {"apikey": api_key}
         return get_orderbook_with_auth(
-            AUTH_TOKEN, broker_name, original_data, (AUTH_TOKEN, broker_name, account)
+            AUTH_TOKEN, broker_name, original_data, (AUTH_TOKEN, broker_name, account, account_id)
         )
 
     # Case 2: Direct internal call with auth_token and broker

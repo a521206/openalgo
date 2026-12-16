@@ -26,6 +26,26 @@ os.environ.setdefault("DATABASE_URL", f"sqlite:///{TEST_DB.as_posix()}")
 os.environ.setdefault("API_KEY_PEPPER", "a" * 64)
 atexit.register(lambda: TEST_DB.unlink(missing_ok=True))
 
+# The root conftest uses non-package mocks for these imports; this module tests
+# real auth persistence and therefore needs the installed dependencies.
+for _name in [
+    key
+    for key in list(sys.modules)
+    if key in {"argon2", "cryptography"}
+    or key.startswith("argon2.")
+    or key.startswith("cryptography.")
+]:
+    del sys.modules[_name]
+import argon2.exceptions  # noqa: E402,F401
+import cryptography.fernet  # noqa: E402,F401
+import cryptography.hazmat.primitives  # noqa: E402,F401
+
+import database  # noqa: E402
+
+sys.modules.pop("database.auth_db", None)
+if hasattr(database, "auth_db"):
+    delattr(database, "auth_db")
+
 import database.auth_db as auth_db  # noqa: E402
 
 
