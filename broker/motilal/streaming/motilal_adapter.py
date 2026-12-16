@@ -5,12 +5,11 @@ This adapter integrates Motilal Oswal's WebSocket client with OpenAlgo's
 WebSocket proxy infrastructure to provide standardized market data streaming.
 """
 
-import json
 import os
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # Add parent directory to path to allow imports
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))

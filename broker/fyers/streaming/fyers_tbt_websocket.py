@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 import requests
 import websocket

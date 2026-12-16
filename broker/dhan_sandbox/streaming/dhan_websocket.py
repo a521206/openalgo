@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 import websockets
 

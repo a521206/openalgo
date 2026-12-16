@@ -9,14 +9,13 @@ import os
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 # Now import using relative paths from the project root
-from database.auth_db import get_auth_token
 from database.token_db import get_token
 from utils.logging import get_logger
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter

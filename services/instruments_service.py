@@ -1,9 +1,9 @@
 import csv
 from io import StringIO
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from database.auth_db import verify_api_key
-from database.symbol import SymToken, db_session
+from database.symbol import SymToken
 from database.token_db_enhanced import get_cache
 from utils.logging import get_logger
 

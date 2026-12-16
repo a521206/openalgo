@@ -5,7 +5,6 @@ Based on NATS nkeys specification using cryptography library for Ed25519
 
 import base64
 import os
-from typing import Optional, Tuple
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519

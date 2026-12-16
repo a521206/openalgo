@@ -12,11 +12,10 @@ Supports both live trading and sandbox (analyze) mode, just like place_order_ser
 import copy
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
-from events import AnalyzerErrorEvent, OptionsOrderCompletedEvent
+from events import OptionsOrderCompletedEvent
 from services.option_symbol_service import get_option_symbol
 from services.place_order_service import place_order
 from utils.broker_backpressure import BrokerBusyError

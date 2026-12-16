@@ -31,7 +31,7 @@ Drift check:
 from __future__ import annotations
 
 import threading
-from typing import Callable, Iterable
+from collections.abc import Callable, Iterable
 
 from utils.logging import get_logger
 

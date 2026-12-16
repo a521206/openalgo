@@ -1,9 +1,8 @@
-import json
 import os
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # Add parent directory to path to allow imports
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
@@ -11,12 +10,11 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 from broker.tradejini.api.auth_api import get_api_key
 from broker.tradejini.api.nxtradstream import NxtradStream
 from database.auth_db import get_auth_token
-from database.token_db import get_token
 from utils.logging import get_logger
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 from websocket_proxy.mapping import SymbolMapper
 
-from .tradejini_mapping import TradejiniCapabilityRegistry, TradejiniExchangeMapper
+from .tradejini_mapping import TradejiniCapabilityRegistry
 
 
 class TradejiniWebSocketAdapter(BaseBrokerWebSocketAdapter):

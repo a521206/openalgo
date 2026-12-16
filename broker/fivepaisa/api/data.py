@@ -1,15 +1,13 @@
-import json
 import os
 import time
 from datetime import datetime
-from typing import Any, Dict, Optional
 
 import httpx
 import pandas as pd
 import pytz
 
 from broker.fivepaisa.mapping.transform_data import map_exchange, map_exchange_type
-from database.token_db import get_br_symbol, get_oa_symbol, get_token
+from database.token_db import get_br_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 

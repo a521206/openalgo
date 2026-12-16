@@ -8,8 +8,7 @@ See docs/prd/remote-mcp.md for the schema rationale and threat model.
 """
 
 import os
-from datetime import datetime, timedelta
-from typing import List, Optional
+from datetime import datetime
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError

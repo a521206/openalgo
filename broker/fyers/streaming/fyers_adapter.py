@@ -6,9 +6,8 @@ Uses HSM binary protocol for real-time data
 
 import threading
 import time
-from collections import defaultdict
 from collections.abc import Callable
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from database.token_db import get_br_symbol
 from utils.logging import get_logger

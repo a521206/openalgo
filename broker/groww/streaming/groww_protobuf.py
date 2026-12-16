@@ -4,7 +4,7 @@ Parses binary protobuf messages without external protobuf library
 """
 
 import struct
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from utils.logging import get_logger
 

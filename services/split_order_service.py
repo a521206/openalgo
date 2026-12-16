@@ -2,19 +2,12 @@ import copy
 import importlib
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, OrderFailedEvent, SplitCompletedEvent
 from utils.broker_backpressure import BrokerBusyError
-from utils.constants import (
-    REQUIRED_ORDER_FIELDS,
-    VALID_ACTIONS,
-    VALID_EXCHANGES,
-    VALID_PRICE_TYPES,
-    VALID_PRODUCT_TYPES,
-)
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger

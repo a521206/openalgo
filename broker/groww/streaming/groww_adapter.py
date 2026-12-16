@@ -1,14 +1,11 @@
-import json
 import os
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-import zmq
 
 from database.auth_db import get_auth_token
-from database.token_db import get_token
 from utils.logging import get_logger
 
 # Add parent directory to path to allow imports
@@ -17,7 +14,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 from websocket_proxy.mapping import SymbolMapper
 
-from .groww_mapping import GrowwCapabilityRegistry, GrowwExchangeMapper
+from .groww_mapping import GrowwExchangeMapper
 from .nats_websocket import GrowwNATSWebSocket
 
 

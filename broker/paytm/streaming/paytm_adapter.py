@@ -1,19 +1,16 @@
 import atexit
-import json
 import os
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from broker.paytm.streaming.paytm_websocket import PaytmWebSocket
 from database.auth_db import (
     decrypt_token,
-    get_auth_token,
     get_feed_token,
     get_feed_token_dbquery,
 )
-from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.logging import get_logger
 
 # Add parent directory to path to allow imports
@@ -22,7 +19,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 from websocket_proxy.mapping import SymbolMapper
 
-from .paytm_mapping import PaytmCapabilityRegistry, PaytmExchangeMapper
+from .paytm_mapping import PaytmExchangeMapper
 
 
 class PaytmWebSocketAdapter(BaseBrokerWebSocketAdapter):
@@ -67,7 +64,7 @@ class PaytmWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # which drains the queue and sends one JSON-array frame to Paytm.
         # This cuts wire chatter when many symbols are subscribed in quick
         # succession (e.g. a watchlist load).
-        self.subscription_queue: List[dict] = []
+        self.subscription_queue: list[dict] = []
         self.batch_timer: Optional[threading.Timer] = None
         self.batch_delay = 0.5  # seconds
 

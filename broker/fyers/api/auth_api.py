@@ -1,7 +1,7 @@
 import hashlib
 import json
 import os
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger

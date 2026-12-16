@@ -1,9 +1,8 @@
 import json
-import os
 import re
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 import httpx
 import pandas as pd
@@ -11,7 +10,7 @@ import pytz
 
 from broker.groww.api.order_api import _groww_error_message
 from broker.groww.api.rate_limiter import groww_request
-from database.token_db import get_br_symbol, get_oa_symbol, get_token
+from database.token_db import get_br_symbol, get_token
 from database.token_db_enhanced import get_symbol_info
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger

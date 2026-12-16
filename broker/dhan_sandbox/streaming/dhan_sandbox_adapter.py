@@ -1,10 +1,9 @@
-import json
 import random
 import threading
 import time
 import re
 import hashlib
-from typing import Any, Dict
+from typing import Any
 
 from utils.logging import get_logger
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
@@ -163,7 +162,7 @@ class Dhan_sandboxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             self._mock_thread = None
             logger.info("Mock WebSocket disconnected")
             
-    def subscribe(self, symbol: str, exchange: str, mode: int = 2, depth_level: int = 5) -> Dict[str, Any]:
+    def subscribe(self, symbol: str, exchange: str, mode: int = 2, depth_level: int = 5) -> dict[str, Any]:
         """
         Subscribe to market data for a symbol.
         """
@@ -194,7 +193,7 @@ class Dhan_sandboxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "fallback_depth": 5
             }
 
-    def unsubscribe(self, symbol: str, exchange: str, mode: int = None) -> Dict[str, Any]:
+    def unsubscribe(self, symbol: str, exchange: str, mode: int = None) -> dict[str, Any]:
         """
         Unsubscribe from market data for a symbol.
         """

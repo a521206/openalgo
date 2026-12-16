@@ -1,5 +1,4 @@
 import os
-from typing import List
 
 from sqlalchemy import Column, Float, Index, Integer, Sequence, String, and_, create_engine, or_
 from sqlalchemy.ext.declarative import declarative_base

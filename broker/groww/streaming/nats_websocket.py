@@ -3,13 +3,11 @@ WebSocket implementation for Groww using minimal NATS authentication
 """
 
 import base64
-import json
-import os
 import ssl
 import threading
 import time
 from collections.abc import Callable
-from typing import Any, Dict, Optional
+from typing import Any
 
 import certifi
 import requests

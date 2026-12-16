@@ -18,7 +18,8 @@ Exchange Segments (Numeric):
 import json
 import struct
 import threading
-from typing import Callable, Dict, List, Optional
+from collections.abc import Callable
+from typing import Optional
 from urllib.parse import urlencode
 
 import requests
@@ -411,7 +412,7 @@ class RMoneyWebSocketClient:
         self,
         correlation_id: str,
         mode: int,
-        instruments: List[Dict],
+        instruments: list[dict],
         *,
         raise_on_duplicate: bool = False,
     ) -> None:
@@ -568,7 +569,7 @@ class RMoneyWebSocketClient:
         self,
         batch_id: str,
         mode: int,
-        subscriptions: List[tuple[str, List[Dict]]],
+        subscriptions: list[tuple[str, list[dict]]],
         *,
         should_subscribe: Optional[Callable[[str], bool]] = None,
     ) -> None:
@@ -629,7 +630,7 @@ class RMoneyWebSocketClient:
                     if instrument not in entry["instruments"]:
                         entry["instruments"].append(instrument)
 
-    def unsubscribe(self, correlation_id: str, mode: int, instruments: List[Dict]) -> bool:
+    def unsubscribe(self, correlation_id: str, mode: int, instruments: list[dict]) -> bool:
         """
         Unsubscribe from market data using XTS HTTP API.
 

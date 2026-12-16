@@ -2,7 +2,7 @@ import copy
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from database.analyzer_db import AnalyzerLog, db_session
 from database.apilog_db import async_log_order

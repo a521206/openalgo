@@ -8,8 +8,7 @@ Zerodha WebSocket data mapping utilities.
 This module provides utilities for mapping between Zerodha's WebSocket data format
 and OpenAlgo's standard format.
 """
-from datetime import UTC, datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import UTC, datetime
 
 from broker.zerodha.mapping.mcx_contract_size import from_kite_quantity
 

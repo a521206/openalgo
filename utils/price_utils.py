@@ -5,8 +5,8 @@ This module provides centralized price validation and rounding functionality
 to ensure order prices are valid multiples of exchange tick sizes.
 """
 
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional, Tuple
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Optional
 
 from utils.logging import get_logger
 
@@ -47,7 +47,7 @@ def validate_and_round_price(
     tick_size: Optional[float],
     symbol: str,
     log_rounding: bool = True,
-) -> Tuple[float, bool]:
+) -> tuple[float, bool]:
     """
     Validate and round a price to tick size if applicable.
 

@@ -6,23 +6,20 @@ import ssl
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import websocket
-from dotenv import load_dotenv
 
 from database.auth_db import get_auth_token, get_feed_token, get_user_id
 from database.token_db import get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
-from .aliceblue_client import Aliceblue, Instrument
 
 # Add parent directory to path to allow imports
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
-from websocket_proxy.mapping import SymbolMapper
 
 from .aliceblue_mapping import (
     AliceBlueCapabilityRegistry,

@@ -1,11 +1,9 @@
 import hashlib
 import json
-import os
 import ssl
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple, Union
 
 import websocket
 

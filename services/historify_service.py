@@ -10,12 +10,11 @@ Business logic for historical market data management:
 """
 
 import os
-from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime, timedelta
+from typing import Any
 
 import pandas as pd
 
-from database.auth_db import get_auth_token_broker
 from database.historify_db import (
     COMPUTED_INTERVALS,
     STORAGE_INTERVALS,
@@ -1537,7 +1536,6 @@ def _process_download_job(job_id: str, api_key: str):
         update_job_item_status,
         update_job_progress,
         update_job_status,
-        upsert_symbol_metadata,
     )
 
     config = {}

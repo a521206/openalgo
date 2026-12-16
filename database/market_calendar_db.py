@@ -11,8 +11,8 @@ Supports:
 """
 
 import os
-from datetime import date, datetime, time
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import date, datetime
+from typing import Any, Optional
 
 import pytz
 from sqlalchemy import BigInteger, Boolean, Column, Date, Index, Integer, String, create_engine
@@ -20,7 +20,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
 
-from utils.constants import CRYPTO_EXCHANGES, EXCHANGE_CRYPTO
+from utils.constants import CRYPTO_EXCHANGES
 from utils.logging import get_logger
 from utils.thread_safe_cache import MISSING, LockedTTLCache
 
@@ -766,7 +766,7 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
         return []
 
 
-def get_special_session(query_date: date, exchange: str) -> Optional[Dict[str, Any]]:
+def get_special_session(query_date: date, exchange: str) -> Optional[dict[str, Any]]:
     """
     Return the SPECIAL_SESSION window for (date, exchange) if one exists and
     the exchange is marked open. Returns None otherwise.
@@ -823,7 +823,7 @@ def get_special_session(query_date: date, exchange: str) -> Optional[Dict[str, A
 
 def get_holiday_exchange_window(
     query_date: date, exchange: str
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """
     Return the open-window for (date, exchange) when a TRADING_HOLIDAY row
     explicitly leaves this exchange open with custom timings (e.g., MCX
@@ -879,7 +879,7 @@ def get_holiday_exchange_window(
 
 def get_effective_session_window(
     query_date: date, exchange: str
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """
     Single source of truth for "what is the trading window for <exchange> on
     <date>?".

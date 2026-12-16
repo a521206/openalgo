@@ -14,7 +14,7 @@ Architecture:
 """
 import json
 import threading
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Optional
 
 import websocket
 
@@ -79,11 +79,11 @@ class NubraWebSocket:
         self._connected_event = threading.Event()
         
         # Data caches (thread-safe by GIL)
-        self.last_quotes: Dict[Tuple[str, str], dict] = {}
-        self.last_depth: Dict[int, dict] = {}
+        self.last_quotes: dict[tuple[str, str], dict] = {}
+        self.last_depth: dict[int, dict] = {}
         
         # Track subscriptions for reconnect
-        self.subscriptions_batch: Set[Tuple] = set()
+        self.subscriptions_batch: set[tuple] = set()
 
     @property
     def is_connected(self) -> bool:
@@ -452,7 +452,7 @@ class NubraWebSocket:
 
     # ─── Public Methods ──────────────────────────────────────────────────
 
-    def subscribe_ohlcv(self, symbols: List[str], interval: str, exchange: str = "NSE") -> bool:
+    def subscribe_ohlcv(self, symbols: list[str], interval: str, exchange: str = "NSE") -> bool:
         """Subscribe to index_bucket (OHLVC) channel."""
         if not self.is_connected:
             return False
@@ -462,7 +462,7 @@ class NubraWebSocket:
         
         return self._send_subscribe_batch("ohlcv", index_symbol=symbols, exchange=exchange, interval=interval)
 
-    def unsubscribe_ohlcv(self, symbols: List[str], interval: str, exchange: str = "NSE") -> bool:
+    def unsubscribe_ohlcv(self, symbols: list[str], interval: str, exchange: str = "NSE") -> bool:
         """Unsubscribe from index_bucket channel."""
         if not self.is_connected:
             return False
@@ -472,7 +472,7 @@ class NubraWebSocket:
         
         return self._send_unsubscribe_batch("ohlcv", index_symbol=symbols, exchange=exchange, interval=interval)
 
-    def subscribe_index(self, symbols: List[str], exchange: str = "NSE") -> bool:
+    def subscribe_index(self, symbols: list[str], exchange: str = "NSE") -> bool:
         """Subscribe to index channel."""
         if not self.is_connected:
             return False
@@ -482,7 +482,7 @@ class NubraWebSocket:
         
         return self._send_subscribe_batch("index", index_symbol=symbols, exchange=exchange)
 
-    def unsubscribe_index(self, symbols: List[str], exchange: str = "NSE") -> bool:
+    def unsubscribe_index(self, symbols: list[str], exchange: str = "NSE") -> bool:
         """Unsubscribe from index channel."""
         if not self.is_connected:
             return False
@@ -499,7 +499,7 @@ class NubraWebSocket:
 
         return self._send_unsubscribe_batch("index", index_symbol=symbols, exchange=exchange)
 
-    def subscribe_orderbook(self, ref_ids: List[int]) -> bool:
+    def subscribe_orderbook(self, ref_ids: list[int]) -> bool:
         """Subscribe to orderbook channel."""
         if not self.is_connected:
             return False
@@ -509,7 +509,7 @@ class NubraWebSocket:
         
         return self._send_subscribe_batch("orderbook", ref_ids=ref_ids)
 
-    def unsubscribe_orderbook(self, ref_ids: List[int]) -> bool:
+    def unsubscribe_orderbook(self, ref_ids: list[int]) -> bool:
         """Unsubscribe from orderbook channel."""
         if not self.is_connected:
             return False
@@ -519,7 +519,7 @@ class NubraWebSocket:
 
         return self._send_unsubscribe_batch("orderbook", ref_ids=ref_ids)
 
-    def subscribe_greeks(self, ref_ids: List[int]) -> bool:
+    def subscribe_greeks(self, ref_ids: list[int]) -> bool:
         """Subscribe to greeks channel (provides OI, IV, Greeks for options)."""
         if not self.is_connected:
             return False
@@ -529,7 +529,7 @@ class NubraWebSocket:
 
         return self._send_subscribe_batch("greeks", ref_ids=ref_ids)
 
-    def unsubscribe_greeks(self, ref_ids: List[int]) -> bool:
+    def unsubscribe_greeks(self, ref_ids: list[int]) -> bool:
         """Unsubscribe from greeks channel."""
         if not self.is_connected:
             return False

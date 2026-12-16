@@ -6,12 +6,11 @@ so we get apples-to-apples library timing and bit-level error metrics.
 """
 import json
 import time
-from typing import Callable
-
-import py_vollib.black.greeks.analytical as pyvg
-from py_vollib.black.implied_volatility import implied_volatility as pyv_iv
+from collections.abc import Callable
 
 import opengreeks.black76 as ogb
+import py_vollib.black.greeks.analytical as pyvg
+from py_vollib.black.implied_volatility import implied_volatility as pyv_iv
 
 BASELINE = "docs/benchmarks/greeks_baseline_pyvollib.json"
 OUT_JSON = "docs/benchmarks/greeks_parity_opengreeks.json"

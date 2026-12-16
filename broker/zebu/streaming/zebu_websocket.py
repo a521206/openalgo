@@ -9,7 +9,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from typing import Any, Dict, Optional
+from typing import Any
 
 import websocket
 

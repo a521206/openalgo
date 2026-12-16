@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import functools
 import importlib.util
-import logging
-import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from utils.runtime import is_monkey_patched as _is_monkey_patched
 from utils.runtime import original as _original_module
@@ -21,12 +18,11 @@ from utils.runtime import worker_class as _worker_class
 # code and tests that read it.
 original_threading = _original_module("threading")
 
-import base64
-import io
-import json
 from datetime import datetime, timedelta
 
 import httpx
+from telegram import Update
+from telegram.ext import ContextTypes
 
 from database.auth_db import get_broker_name, get_username_by_apikey
 
@@ -36,7 +32,6 @@ from database.telegram_db import (
     delete_telegram_user,
     get_all_telegram_users,
     get_bot_config,
-    get_command_stats,
     get_telegram_user,
     get_user_credentials,
     log_command,

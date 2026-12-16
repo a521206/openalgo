@@ -9,11 +9,9 @@ import sys
 import threading
 import time
 import uuid
-from enum import IntEnum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from database.auth_db import get_auth_token
-from database.token_db import get_token
 from utils.logging import get_logger
 
 # Add parent directory to path to allow imports FIRST
@@ -32,7 +30,7 @@ if not os.getenv("ZMQ_PORT"):
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 from websocket_proxy.mapping import SymbolMapper
 
-from .flattrade_mapping import FlattradeCapabilityRegistry, FlattradeExchangeMapper
+from .flattrade_mapping import FlattradeExchangeMapper
 from .flattrade_websocket import FlattradeWebSocket
 
 

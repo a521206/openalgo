@@ -3,18 +3,14 @@ Dhan WebSocket Adapter for OpenAlgo
 Manages both 5-level and 20-level depth connections
 """
 
-import json
 import os
 import sys
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime
-from datetime import time as dt_time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from database.auth_db import get_auth_token
-from database.token_db import get_token
 from utils.logging import get_logger
 
 # Add parent directory to path to allow imports

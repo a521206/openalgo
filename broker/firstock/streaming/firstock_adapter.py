@@ -1,15 +1,12 @@
-import json
 import os
 import sys
-import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from dotenv import load_dotenv
 
 from database.auth_db import get_auth_token
-from database.token_db import get_token
 from utils.logging import get_logger
 from utils import runtime as _runtime
 
@@ -22,7 +19,6 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 from websocket_proxy.mapping import SymbolMapper
 
-from .firstock_mapping import FirstockExchangeMapper
 from .firstock_websocket import FirstockWebSocket
 
 _real_threading = _runtime.original("threading")

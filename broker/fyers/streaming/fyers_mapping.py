@@ -5,7 +5,7 @@ Maps Fyers HSM data to OpenAlgo format for compatibility
 
 import time
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 from utils.logging import get_logger
 

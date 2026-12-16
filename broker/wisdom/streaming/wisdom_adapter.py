@@ -4,11 +4,10 @@ import os
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from broker.wisdom.streaming.wisdom_websocket import WisdomWebSocketClient
 from database.auth_db import get_auth_token, get_feed_token
-from database.token_db import get_token
 from utils.logging import get_logger
 
 # Add parent directory to path to allow imports

@@ -3,7 +3,7 @@ import os
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from broker.indmoney.streaming.indWebSocket import IndWebSocket
 from database.auth_db import get_auth_token
@@ -15,7 +15,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 from websocket_proxy.mapping import SymbolMapper
 
-from .indmoney_mapping import IndmoneyCapabilityRegistry, IndmoneyExchangeMapper, IndmoneyModeMapper
+from .indmoney_mapping import IndmoneyExchangeMapper, IndmoneyModeMapper
 
 
 class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):

@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable
 from queue import Queue
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import websocket
 

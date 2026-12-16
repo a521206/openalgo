@@ -8,11 +8,9 @@ import os
 import sys
 import threading
 import time
-from enum import IntEnum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from database.auth_db import get_auth_token
-from database.token_db import get_token
 from utils.logging import get_logger
 
 # Add parent directory to path to allow imports FIRST
@@ -31,7 +29,7 @@ if not os.getenv("ZMQ_PORT"):
 from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 from websocket_proxy.mapping import SymbolMapper
 
-from .zebu_mapping import ZebuCapabilityRegistry, ZebuExchangeMapper
+from .zebu_mapping import ZebuExchangeMapper
 from .zebu_websocket import ZebuWebSocket
 
 

@@ -5,12 +5,10 @@ Based on official Samco Python SDK pattern
 """
 
 import json
-import logging
 import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
 import websocket

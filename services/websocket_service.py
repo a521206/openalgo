@@ -5,9 +5,9 @@ without dealing with authentication or connection management.
 """
 
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from database.auth_db import get_auth_token, get_broker_name, verify_api_key
+from database.auth_db import get_broker_name
 from utils.logging import get_logger
 
 from .websocket_client import WebSocketClient, get_websocket_client

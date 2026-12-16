@@ -1,13 +1,9 @@
 import json
-import threading
-import time
-from collections.abc import Callable
-from typing import Any, Dict, List, Optional
 
 import requests
 import socketio
 
-from broker.compositedge.baseurl import BASE_URL, INTERACTIVE_URL, MARKET_DATA_URL
+from broker.compositedge.baseurl import BASE_URL, MARKET_DATA_URL
 from utils.logging import get_logger
 
 

@@ -1,8 +1,6 @@
 import json
 import os
-import threading
-import time
-from typing import Any, Dict, Optional
+from typing import Any
 
 import httpx
 
@@ -15,8 +13,7 @@ from broker.fivepaisa.mapping.transform_data import (
     transform_data,
     transform_modify_order_data,
 )
-from database.auth_db import get_auth_token
-from database.token_db import get_br_symbol, get_oa_symbol, get_symbol, get_token
+from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (

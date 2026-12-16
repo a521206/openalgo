@@ -3,16 +3,14 @@ Fyers WebSocket Adapter for OpenAlgo WebSocket Proxy
 Integrates with the OpenAlgo WebSocket proxy system
 """
 
-import json
 import os
 
 # Import base adapter
 import sys
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
-import zmq
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 

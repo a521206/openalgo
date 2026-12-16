@@ -1,13 +1,8 @@
 import base64
 import json
 import ssl
-import time
-from typing import Dict, List, Optional
-from urllib.parse import quote
 
-import logzero
 import websocket
-from logzero import logger
 
 from utils.logging import get_logger
 

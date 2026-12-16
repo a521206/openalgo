@@ -2,7 +2,6 @@
 Flattrade-specific mapping utilities for the WebSocket adapter
 """
 
-from typing import Dict, Optional, Set
 
 
 class FlattradeExchangeMapper:

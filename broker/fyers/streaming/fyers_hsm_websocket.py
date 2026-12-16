@@ -10,9 +10,6 @@ import ssl
 import struct
 import threading
 import time
-from collections.abc import Callable
-from datetime import datetime
-from typing import Any, Dict, List, Optional
 
 import websocket
 

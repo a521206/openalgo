@@ -7,14 +7,10 @@ not JSON. This is different from their Trade WebSocket which uses JSON.
 """
 
 import json
-import logging
 import ssl
-import struct
 import threading
-import time
 from datetime import datetime, timedelta
 from struct import pack, unpack
-from typing import Dict, Optional
 
 import websocket
 

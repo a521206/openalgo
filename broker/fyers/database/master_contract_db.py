@@ -1,22 +1,14 @@
 # database/master_contract_db.py
 
-import gzip
-import http.client
-import io
 import json
 import os
-import shutil
-from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-import numpy as np
 import pandas as pd
-import requests
 from sqlalchemy import Column, Float, Index, Integer, Sequence, String
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 
-from database.auth_db import get_auth_token
 from database.engine_factory import create_db_engine
 from extensions import socketio  # Import SocketIO
 from utils.httpx_client import get_httpx_client

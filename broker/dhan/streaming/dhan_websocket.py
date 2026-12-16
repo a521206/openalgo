@@ -7,8 +7,7 @@ import json
 import struct
 import threading
 import time
-from collections.abc import Callable
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import urlencode
 
 import websocket
