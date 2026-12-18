@@ -24,6 +24,7 @@ import threading
 import time
 import types
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -210,6 +211,50 @@ def test_the_dev_server_keeps_its_ctrl_c_handlers(clean_env, monkeypatch, record
     assert signal.SIGINT in recorded_signals
     assert ai._signal_handlers_wanted("thread") is True
     ai._install_signal_handlers()
+
+
+def test_thread_cleanup_leaves_resources_to_the_proxy(monkeypatch, proxy_state):
+    proxy = Mock(running=True)
+    thread = Mock()
+    thread.is_alive.side_effect = [True, True, True, False]
+    shared_cleanup = Mock()
+    monkeypatch.setattr(ai, "_websocket_proxy_instance", proxy)
+    monkeypatch.setattr(ai, "_websocket_thread", thread)
+    monkeypatch.setattr(
+        proxy_server.BaseBrokerWebSocketAdapter, "cleanup_shared_context", shared_cleanup
+    )
+
+    ai.cleanup_websocket_server()
+    assert proxy.running is False
+    assert ai._websocket_thread is thread  # A later call can still join after a timeout.
+    shared_cleanup.assert_not_called()
+
+    ai.cleanup_websocket_server()
+    ai.cleanup_websocket_server()
+    assert thread.join.call_count == 2
+    assert ai._websocket_proxy_instance is None
+    assert ai._websocket_thread is None
+    proxy.server.close.assert_not_called()
+    proxy.socket.close.assert_not_called()
+    proxy.context.term.assert_not_called()
+    shared_cleanup.assert_called_once_with()
+
+
+@pytest.mark.parametrize("start_fails", [False, True])
+def test_standalone_cleanup_only_falls_back_when_start_fails(monkeypatch, start_fails):
+    proxy = Mock(start=AsyncMock(), stop=AsyncMock())
+    monkeypatch.setattr(proxy_server, "WebSocketProxy", lambda **kwargs: proxy)
+    monkeypatch.setattr(proxy_server, "load_dotenv", lambda _: None)
+    monkeypatch.delenv(proxy_server.PARENT_PID_ENV, raising=False)
+
+    if start_fails:
+        proxy.start.side_effect = RuntimeError("startup failed")
+        with pytest.raises(RuntimeError, match="startup failed"):
+            asyncio.run(proxy_server.main())
+        proxy.stop.assert_awaited_once_with()
+    else:
+        asyncio.run(proxy_server.main())
+        proxy.stop.assert_not_awaited()
 
 
 # --- supervision (gthread only) ----------------------------------------------------

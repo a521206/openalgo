@@ -151,11 +151,15 @@ class WebSocketProxy:
             # Start WebSocket server
             stop = aio.Future()  # Used to stop the server
 
+            def request_stop():
+                if not stop.done():
+                    stop.set_result(None)
+
             # Create a task to monitor the running flag
             async def monitor_shutdown():
                 while self.running:
                     await aio.sleep(0.5)
-                stop.set_result(None)
+                request_stop()
 
             monitor_task = aio.create_task(monitor_shutdown())
 
@@ -174,7 +178,7 @@ class WebSocketProxy:
                 if threading.current_thread() is threading.main_thread():
                     try:
                         for sig in (signal.SIGINT, signal.SIGTERM):
-                            loop.add_signal_handler(sig, stop.set_result, None)
+                            loop.add_signal_handler(sig, request_stop)
                         logger.debug("Signal handlers registered successfully")
                     except (NotImplementedError, RuntimeError) as e:
                         # On Windows or when in a non-main thread
@@ -2230,6 +2234,7 @@ async def main():
     """Main entry point for running the WebSocket proxy server"""
     proxy = None
     orphan_watch = None
+    stopped = False
 
     try:
         # Load environment variables
@@ -2247,6 +2252,7 @@ async def main():
             orphan_watch = aio.create_task(_exit_when_orphaned(proxy, parent_pid))
 
         await proxy.start()
+        stopped = True
 
     except KeyboardInterrupt:
         logger.info("Server stopped by user (KeyboardInterrupt)")
@@ -2266,8 +2272,8 @@ async def main():
     finally:
         if orphan_watch is not None:
             orphan_watch.cancel()
-        # Always clean up resources
-        if proxy:
+        # A normal return from start() has already cleaned up the resources.
+        if proxy and not stopped:
             try:
                 await proxy.stop()
             except Exception as cleanup_error:

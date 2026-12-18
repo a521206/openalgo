@@ -196,8 +196,8 @@ def _stop_websocket_proxy() -> None:
     """Stop the in-process websocket proxy and join its thread.
 
     The dev server runs the proxy on a real OS thread. Its cleanup clears the
-    running flag, which the proxy polls twice a second, then closes the server
-    handle and the ZeroMQ socket and joins.
+    running flag and joins the thread. The proxy polls the flag and closes its
+    server and ZeroMQ socket on its own event loop.
 
     This is the step that ends the hang. The proxy keeps serving while the
     interpreter tears down, and until something clears that flag the thread

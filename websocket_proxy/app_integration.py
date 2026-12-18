@@ -205,58 +205,25 @@ def cleanup_websocket_server():
         _terminate_websocket_subprocess()
         return
 
+    if _websocket_proxy_instance is None and _websocket_thread is None:
+        return
+
     try:
         logger.info("Cleaning up WebSocket server...")
 
         if _websocket_proxy_instance:
-            # For Windows compatibility, set a shutdown flag instead of trying to
-            # manipulate the event loop from a different thread
+            # The proxy's event loop owns closing the server and ZeroMQ resources.
             _websocket_proxy_instance.running = False
-
-            # Try to close the server gracefully
-            try:
-                if (
-                    hasattr(_websocket_proxy_instance, "server")
-                    and _websocket_proxy_instance.server
-                ):
-                    try:
-                        _websocket_proxy_instance.server.close()
-                    except Exception as e:
-                        logger.warning(f"Error closing server handle: {e}")
-
-                # Close ZMQ resources immediately
-                if (
-                    hasattr(_websocket_proxy_instance, "socket")
-                    and _websocket_proxy_instance.socket
-                ):
-                    try:
-                        import zmq
-
-                        _websocket_proxy_instance.socket.setsockopt(zmq.LINGER, 0)
-                        _websocket_proxy_instance.socket.close()
-                    except Exception as e:
-                        logger.warning(f"Error closing ZMQ socket: {e}")
-
-                if (
-                    hasattr(_websocket_proxy_instance, "context")
-                    and _websocket_proxy_instance.context
-                ):
-                    try:
-                        _websocket_proxy_instance.context.term()
-                    except Exception as e:
-                        logger.warning(f"Error terminating ZMQ context: {e}")
-
-            except Exception as e:
-                logger.exception(f"Error during WebSocket cleanup: {e}")
-            finally:
-                _websocket_proxy_instance = None
 
         if _websocket_thread and _websocket_thread.is_alive():
             logger.info("Waiting for WebSocket thread to finish...")
             _websocket_thread.join(timeout=5.0)  # Increased timeout for slow broker disconnects
             if _websocket_thread.is_alive():
                 logger.warning("WebSocket thread did not finish gracefully")
-            _websocket_thread = None
+                return
+
+        _websocket_proxy_instance = None
+        _websocket_thread = None
 
         # Clean up shared ZMQ context (handles app restart without process exit)
         try:
