@@ -151,6 +151,29 @@ beforeEach(() => {
 })
 
 describe('broker book requests and cache ownership', () => {
+  it('backs off unavailable broker books up to one minute and resets on success', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn<(id: number) => Promise<string[] | null>>().mockResolvedValue(null)
+      const { unmount } = renderHook(() => useBrokerBook(7, 42, 'tradebook', fetcher, true), {
+        wrapper,
+      })
+      await act(() => vi.advanceTimersByTimeAsync(0))
+
+      const intervals = [4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 2_000]
+      for (const [index, interval] of intervals.entries()) {
+        if (index === 5) fetcher.mockResolvedValue([])
+        await act(() => vi.advanceTimersByTimeAsync(interval - 1))
+        expect(fetcher).toHaveBeenCalledTimes(index + 1)
+        await act(() => vi.advanceTimersByTimeAsync(1))
+        expect(fetcher).toHaveBeenCalledTimes(index + 2)
+      }
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('passes run_id to the broker tradebook request', async () => {
     rest.get.mockResolvedValue({ data: { status: 'success', data: [] } })
 

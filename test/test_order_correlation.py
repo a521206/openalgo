@@ -6,6 +6,7 @@ import threading
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 # The root conftest installs MagicMocks for cryptography and several services
@@ -702,6 +703,33 @@ def test_orderbook_and_tradebook_attach_only_the_callers_mapping(correlation_db,
     assert order["client_order_id"] == "read-1"
     assert trade["strategy"] == "Paper"
     assert trade["tradeid"] == "T-1"
+
+
+@pytest.mark.parametrize(
+    ("book", "fetch_name", "label"),
+    [
+        ("orderbook", "get_order_book", "Order book"),
+        ("tradebook", "get_trade_book", "Trade book"),
+    ],
+)
+def test_books_report_broker_503_as_temporarily_unavailable(monkeypatch, book, fetch_name, label):
+    service = importlib.import_module(f"services.{book}_service")
+    monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
+    request = httpx.Request("GET", "https://api.kite.trade")
+
+    def unavailable(_token):
+        httpx.Response(503, request=request).raise_for_status()
+
+    monkeypatch.setattr(service, "import_broker_module", lambda _broker: {fetch_name: unavailable})
+
+    success, payload, status_code = getattr(service, f"get_{book}_with_auth")("token", "zerodha")
+    assert success is False
+    assert status_code == 503
+    assert payload == {
+        "status": "error",
+        "message": f"The broker API is temporarily unavailable. {label} data could not be "
+        "refreshed; please try again shortly.",
+    }
 
 
 def test_strategy_positions_keep_opposing_strategy_fills_separate(correlation_db, monkeypatch):

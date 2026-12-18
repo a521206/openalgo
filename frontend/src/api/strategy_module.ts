@@ -88,6 +88,8 @@ export const SOCKET_STALE_MS = 20_000
  * once, not a number that ticks.
  */
 export const SAFETY_POLL_MS = 15_000
+const BROKER_BOOK_POLL_BASE_MS = 2_000
+const BROKER_BOOK_POLL_MAX_MS = 60_000
 
 // ---------------------------------------------------------------------------
 // Fetchers
@@ -239,13 +241,18 @@ export async function listOrders(id: number, runId?: number): Promise<Order[]> {
   return response.data.data ?? []
 }
 
+interface BrokerBookResult<T> {
+  rows: T | null
+  failures: number
+}
+
 /**
  * Broker book evidence for the detail tabs.
  *
  * `rows` is the broker's answer when it gave one and null when it did not, so
  * a page can say which it is showing rather than quietly presenting derived
- * numbers as the broker's. Polls only while the run is live, on the same
- * cadence as everything else on the page.
+ * numbers as the broker's. Polls only while the run is live and backs off
+ * after consecutive unavailable responses.
  */
 export function useBrokerBook<T>(
   strategyId: number | null,
@@ -265,11 +272,21 @@ export function useBrokerBook<T>(
     Number.isFinite(runId) &&
     runId > 0
   const queryKey = strategyQueryKeys.brokerBook(strategyId ?? 0, runId ?? 0, book)
-  const query = useQuery({
+  const query = useQuery<BrokerBookResult<T>>({
     queryKey,
-    queryFn: ({ signal }) => fetcher(strategyId as number, runId as number, signal),
+    queryFn: async ({ signal }) => {
+      const rows = await fetcher(strategyId as number, runId as number, signal)
+      const previous = queryClient.getQueryData<BrokerBookResult<T>>(queryKey)
+      return { rows, failures: rows === null ? (previous?.failures ?? 0) + 1 : 0 }
+    },
     enabled: active,
-    refetchInterval: active && isRunning ? LIVE_POLL_MS : false,
+    refetchInterval: ({ state }) =>
+      active && isRunning
+        ? Math.min(
+            BROKER_BOOK_POLL_BASE_MS * 2 ** (state.data?.failures ?? 0),
+            BROKER_BOOK_POLL_MAX_MS
+          )
+        : false,
     retry: false,
   })
   useEffect(() => {
@@ -281,12 +298,10 @@ export function useBrokerBook<T>(
     }
   }, [active, book, queryClient, runId, strategyId])
   return {
-    rows: active ? (query.data ?? null) : null,
+    rows: active ? (query.data?.rows ?? null) : null,
     isLoading: active && query.isLoading,
     active,
-    // A null payload is the broker refusing, which the fetcher already turned
-    // into a value rather than a throw.
-    unavailable: active && !query.isLoading && query.data === null,
+    unavailable: active && query.data?.rows === null,
   }
 }
 

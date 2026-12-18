@@ -2,7 +2,7 @@ import importlib
 from typing import Any
 
 from database.auth_db import get_session_identity_with_account_id
-from services.broker_busy import BrokerBusyError, broker_busy_result
+from services.broker_book_errors import broker_book_error_result
 from services.order_correlation_service import attach_correlations
 from utils.logging import get_logger
 
@@ -148,11 +148,8 @@ def get_tradebook_with_auth(
         _attach_correlations(payload, original_data, session_identity)
 
         return True, payload, 200
-    except BrokerBusyError as e:
-        return broker_busy_result(e, "Trade book request")
     except Exception as e:
-        logger.exception(f"Error processing trade data: {e}")
-        return False, {"status": "error", "message": str(e)}, 500
+        return broker_book_error_result(e, "Trade book")
 
 
 def get_tradebook(
