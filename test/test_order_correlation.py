@@ -51,8 +51,6 @@ from database import strategy_book_db as book  # noqa: E402
 from database.order_correlation_db import (  # noqa: E402
     OrderCorrelation,
     OrderPositionBinding,
-    StrategyPositionFill,
-    StrategyPositionOrder,
     ensure_order_correlation_tables,
 )
 from database.strategy_book_db import StrategyOrderTag, StrategyPosition  # noqa: E402
@@ -114,12 +112,6 @@ def correlation_db():
     book.db_session.rollback()
     corr.db_session.query(OrderCorrelation).filter_by(owner=OWNER).delete(synchronize_session=False)
     corr.db_session.query(OrderPositionBinding).filter_by(owner=OWNER).delete(
-        synchronize_session=False
-    )
-    corr.db_session.query(StrategyPositionFill).filter_by(owner=OWNER).delete(
-        synchronize_session=False
-    )
-    corr.db_session.query(StrategyPositionOrder).filter_by(owner=OWNER).delete(
         synchronize_session=False
     )
     corr.db_session.commit()
@@ -791,13 +783,14 @@ def test_strategy_positions_keep_opposing_strategy_fills_separate(correlation_db
     )
 
     ok, orderflow, _ = get_strategy_positions("test-key", "Orderflow")
-    trades.clear()  # The broker trade book has rolled over; persisted fills remain authoritative.
+    trades.clear()
     ok_peer, peer, _ = get_strategy_positions("test-key", "Other")
 
     assert ok and ok_peer
     assert orderflow["positions"][0]["quantity"] == 65
-    assert peer["positions"][0]["quantity"] == -65
-    assert orderflow["reconciliation_status"] == peer["reconciliation_status"] == "complete"
+    assert peer["positions"] == []
+    assert orderflow["reconciliation_status"] == "complete"
+    assert peer["reconciliation_status"] == "incomplete"
 
 
 @pytest.mark.parametrize(
@@ -874,7 +867,10 @@ def test_strategy_positions_require_valid_terminal_fill_evidence(
             get_strategy_positions("test-key", "Paper")[1]["reconciliation_status"] == "incomplete"
         )
         orders[0].update(order_status="complete", filled_quantity=65)
-        trades[:] = [{**trades[0], "tradeid": "T-REMAINDER", "quantity": 35}]
+        trades[:] = [
+            {**trades[0], "quantity": 30},
+            {**trades[0], "tradeid": "T-REMAINDER", "quantity": 35},
+        ]
 
     ok, report, _ = get_strategy_positions("test-key", "Paper")
 
@@ -887,8 +883,8 @@ def test_strategy_positions_require_valid_terminal_fill_evidence(
         orders.clear()
         ok, rolled_over, _ = get_strategy_positions("test-key", "Paper")
         assert ok
-        assert rolled_over["positions"][0]["quantity"] == expected_quantity
-        assert rolled_over["reconciliation_status"] == expected_state
+        assert rolled_over["positions"] == []
+        assert rolled_over["reconciliation_status"] == "incomplete"
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,6 @@ released so the same id can be tried again. An outcome that was stored is
 kept: a flat strategy position is not a close signal for one reference.
 """
 
-import json
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
@@ -21,11 +20,9 @@ from typing import Any, Protocol
 from sqlalchemy import (
     Column,
     DateTime,
-    Float,
     Index,
     Integer,
     String,
-    Text,
     UniqueConstraint,
     func,
     select,
@@ -139,44 +136,6 @@ class OrderCorrelation(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.now)
 
 
-class StrategyPositionFill(Base):
-    """Durable broker trade evidence, including fills without an owner mapping."""
-
-    __tablename__ = "strategy_trade_evidence"
-    __table_args__ = (
-        UniqueConstraint(
-            "owner", "broker", "account", "mode", "trade_id", name="uq_strategy_position_fill"
-        ),
-    )
-
-    id = Column(Integer, primary_key=True)
-    owner = Column(String(255), nullable=False)
-    broker = Column(String(64), nullable=False)
-    account = Column(String(255), nullable=False)
-    mode = Column(String(16), nullable=False)
-    trade_id = Column(String(128), nullable=False)
-    payload = Column(Text, nullable=False)
-
-
-class StrategyPositionOrder(Base):
-    """Validated terminal fill totals retained after broker book rollover."""
-
-    __tablename__ = "strategy_terminal_order_evidence"
-    __table_args__ = (
-        UniqueConstraint(
-            "owner", "broker", "account", "mode", "orderid", name="uq_strategy_position_order"
-        ),
-    )
-
-    id = Column(Integer, primary_key=True)
-    owner = Column(String(255), nullable=False)
-    broker = Column(String(64), nullable=False)
-    account = Column(String(255), nullable=False)
-    mode = Column(String(16), nullable=False)
-    orderid = Column(String(64), nullable=False)
-    filled_quantity = Column(Float, nullable=False)
-
-
 def ensure_order_correlation_tables(bound_engine: Any = None) -> None:
     """Create correlation tables and the account-scoped replay index.
 
@@ -221,123 +180,6 @@ def tables_present(bound_engine: Any = None) -> dict[str, bool]:
         BINDING_TABLE: BINDING_TABLE in names,
         CORRELATION_TABLE: CORRELATION_TABLE in names,
     }
-
-
-def persist_strategy_position_fills(scope: OrderScope, rows: list[dict[str, Any]]) -> None:
-    """Upsert fetched trades; retaining old rows survives broker tradebook rollover."""
-    if not rows:
-        return
-    try:
-        for row in rows:
-            trade_id = str(row.get("tradeid") or "")
-            if not trade_id:
-                continue
-            stored = (
-                db_session.query(StrategyPositionFill)
-                .filter_by(
-                    owner=scope.owner,
-                    broker=scope.broker,
-                    account=scope.account,
-                    mode=scope.mode,
-                    trade_id=trade_id,
-                )
-                .one_or_none()
-            )
-            payload = json.dumps(row, separators=(",", ":"), default=str)
-            if stored is None:
-                db_session.add(
-                    StrategyPositionFill(
-                        owner=scope.owner,
-                        broker=scope.broker,
-                        account=scope.account,
-                        mode=scope.mode,
-                        trade_id=trade_id,
-                        payload=payload,
-                    )
-                )
-            else:
-                stored.payload = payload
-        db_session.commit()
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not persist strategy position fills")
-        raise
-    finally:
-        db_session.remove()
-
-
-def strategy_position_fills(scope: OrderScope) -> list[dict[str, Any]]:
-    """Read the durable fill evidence for one authenticated account scope."""
-    try:
-        rows = (
-            db_session.query(StrategyPositionFill)
-            .filter_by(
-                owner=scope.owner,
-                broker=scope.broker,
-                account=scope.account,
-                mode=scope.mode,
-            )
-            .order_by(StrategyPositionFill.id)
-            .all()
-        )
-        return [json.loads(row.payload) for row in rows]
-    finally:
-        db_session.remove()
-
-
-def persist_strategy_position_orders(scope: OrderScope, totals: dict[str, float]) -> None:
-    if not totals:
-        return
-    try:
-        for order_id, filled in totals.items():
-            stored = (
-                db_session.query(StrategyPositionOrder)
-                .filter_by(
-                    owner=scope.owner,
-                    broker=scope.broker,
-                    account=scope.account,
-                    mode=scope.mode,
-                    orderid=order_id,
-                )
-                .one_or_none()
-            )
-            if stored is None:
-                db_session.add(
-                    StrategyPositionOrder(
-                        owner=scope.owner,
-                        broker=scope.broker,
-                        account=scope.account,
-                        mode=scope.mode,
-                        orderid=order_id,
-                        filled_quantity=filled,
-                    )
-                )
-            else:
-                stored.filled_quantity = max(stored.filled_quantity, filled)
-        db_session.commit()
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not persist strategy position order evidence")
-        raise
-    finally:
-        db_session.remove()
-
-
-def strategy_position_orders(scope: OrderScope, order_ids: list[str]) -> dict[str, float]:
-    if not order_ids:
-        return {}
-    try:
-        rows = (
-            db_session.query(StrategyPositionOrder)
-            .filter(
-                *_scope_filter(StrategyPositionOrder, scope),
-                StrategyPositionOrder.orderid.in_(order_ids),
-            )
-            .all()
-        )
-        return {row.orderid: row.filled_quantity for row in rows}
-    finally:
-        db_session.remove()
 
 
 @dataclass(frozen=True)

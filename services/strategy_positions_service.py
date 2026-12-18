@@ -10,10 +10,6 @@ from database.order_correlation_db import (
     STATUS_REJECTED,
     correlations_for_orders,
     correlations_for_strategy,
-    persist_strategy_position_fills,
-    persist_strategy_position_orders,
-    strategy_position_fills,
-    strategy_position_orders,
 )
 from services.order_correlation_service import scope_for
 from services.orderbook_service import get_orderbook_with_auth
@@ -81,8 +77,6 @@ def get_strategy_positions(api_key: str, strategy: str) -> tuple[bool, dict[str,
     trades = trades_response.get("data")
     if not isinstance(trades, list) or not all(isinstance(row, dict) for row in trades):
         return False, {"status": "error", "message": "Invalid trade book response"}, 502
-    persist_strategy_position_fills(scope, trades)
-
     if scope.mode == "analyze":
         order_ok, orders_response, order_code = sandbox_get_orderbook(api_key, original)
     else:
@@ -94,24 +88,19 @@ def get_strategy_positions(api_key: str, strategy: str) -> tuple[bool, dict[str,
     if not isinstance(orders, list) or not all(isinstance(row, dict) for row in orders):
         return False, {"status": "error", "message": "Invalid order book response"}, 502
 
-    durable = strategy_position_fills(scope)
     order_rows = {str(row["orderid"]): row for row in orders if row.get("orderid")}
-    order_ids = {str(row["orderid"]) for row in durable if row.get("orderid")}
+    order_ids = {str(row["orderid"]) for row in trades if row.get("orderid")}
     correlations = correlations_for_orders(scope, list(order_ids | order_rows.keys()))
     visible_totals = {
         order_id: _terminal_fill_total(row)
         for order_id, row in order_rows.items()
         if order_id in correlations
     }
-    persist_strategy_position_orders(
-        scope, {order_id: total for order_id, total in visible_totals.items() if total is not None}
-    )
-
     fills_by_order: dict[str, float] = {}
     grouped: dict[tuple[str, str, str, str], float] = {}
     unattributed = []
     incomplete = any(not row.get("tradeid") for row in trades)
-    for fill in durable:
+    for fill in trades:
         order_id = str(fill.get("orderid") or "")
         match = correlations.get(order_id)
         if match is None:
@@ -138,21 +127,16 @@ def get_strategy_positions(api_key: str, strategy: str) -> tuple[bool, dict[str,
         grouped[key] = grouped.get(key, 0.0) + signed_quantity
 
     strategy_orders = correlations_for_strategy(scope, strategy)
-    durable_totals = strategy_position_orders(
-        scope, [row.orderid for row in strategy_orders if row.orderid]
-    )
     for order in strategy_orders:
         if order.status == STATUS_REJECTED:
             continue
         if order.status != STATUS_ACKNOWLEDGED or order.orderid is None:
             incomplete = True
             continue
-        known = durable_totals.get(order.orderid)
-        visible = visible_totals.get(order.orderid, known)
+        visible = visible_totals.get(order.orderid)
         if (
-            known is None
-            or visible != known
-            or abs(known - fills_by_order.get(order.orderid, 0.0)) > 1e-9
+            visible is None
+            or abs(visible - fills_by_order.get(order.orderid, 0.0)) > 1e-9
         ):
             incomplete = True
 
