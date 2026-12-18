@@ -318,9 +318,7 @@ export interface BrokerTrade {
   [field: string]: unknown
 }
 
-/** A normalized contract row from the broker's position book. */
-export type PositionTruthSource = 'broker' | 'broker/shared' | 'local/unreconciled'
-
+/** A normalized strategy-owned or account-wide position row. */
 export interface BrokerPosition {
   symbol: string
   exchange: string
@@ -329,7 +327,6 @@ export interface BrokerPosition {
   average_price: number | null
   ltp: number | null
   pnl: number | null
-  source?: PositionTruthSource
   position_ref?: string | null
   run_id?: number | null
   leg_id?: number | null

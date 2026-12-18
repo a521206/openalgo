@@ -17,6 +17,10 @@ class PositionbookSchema(Schema):
     apikey = fields.Str(required=True, validate=validate.Length(min=1, max=256))
 
 
+class StrategyPositionsSchema(PositionbookSchema):
+    strategy = fields.Str(required=True, validate=validate.Length(min=1, max=120))
+
+
 class HoldingsSchema(Schema):
     apikey = fields.Str(required=True, validate=validate.Length(min=1, max=256))
 

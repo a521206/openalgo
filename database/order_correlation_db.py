@@ -13,11 +13,23 @@ released so the same id can be tried again. An outcome that was stored is
 kept: a flat strategy position is not a close signal for one reference.
 """
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
 
-from sqlalchemy import Column, DateTime, Index, Integer, String, UniqueConstraint, func, select
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    select,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -43,7 +55,6 @@ class OrderScope(Protocol):
 
     @property
     def legacy_account(self) -> str | None: ...
-
 
 
 BINDING_TABLE = "order_position_bindings"
@@ -128,6 +139,44 @@ class OrderCorrelation(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.now)
 
 
+class StrategyPositionFill(Base):
+    """Durable broker trade evidence, including fills without an owner mapping."""
+
+    __tablename__ = "strategy_trade_evidence"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner", "broker", "account", "mode", "trade_id", name="uq_strategy_position_fill"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    owner = Column(String(255), nullable=False)
+    broker = Column(String(64), nullable=False)
+    account = Column(String(255), nullable=False)
+    mode = Column(String(16), nullable=False)
+    trade_id = Column(String(128), nullable=False)
+    payload = Column(Text, nullable=False)
+
+
+class StrategyPositionOrder(Base):
+    """Validated terminal fill totals retained after broker book rollover."""
+
+    __tablename__ = "strategy_terminal_order_evidence"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner", "broker", "account", "mode", "orderid", name="uq_strategy_position_order"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    owner = Column(String(255), nullable=False)
+    broker = Column(String(64), nullable=False)
+    account = Column(String(255), nullable=False)
+    mode = Column(String(16), nullable=False)
+    orderid = Column(String(64), nullable=False)
+    filled_quantity = Column(Float, nullable=False)
+
+
 def ensure_order_correlation_tables(bound_engine: Any = None) -> None:
     """Create correlation tables and the account-scoped replay index.
 
@@ -172,6 +221,123 @@ def tables_present(bound_engine: Any = None) -> dict[str, bool]:
         BINDING_TABLE: BINDING_TABLE in names,
         CORRELATION_TABLE: CORRELATION_TABLE in names,
     }
+
+
+def persist_strategy_position_fills(scope: OrderScope, rows: list[dict[str, Any]]) -> None:
+    """Upsert fetched trades; retaining old rows survives broker tradebook rollover."""
+    if not rows:
+        return
+    try:
+        for row in rows:
+            trade_id = str(row.get("tradeid") or "")
+            if not trade_id:
+                continue
+            stored = (
+                db_session.query(StrategyPositionFill)
+                .filter_by(
+                    owner=scope.owner,
+                    broker=scope.broker,
+                    account=scope.account,
+                    mode=scope.mode,
+                    trade_id=trade_id,
+                )
+                .one_or_none()
+            )
+            payload = json.dumps(row, separators=(",", ":"), default=str)
+            if stored is None:
+                db_session.add(
+                    StrategyPositionFill(
+                        owner=scope.owner,
+                        broker=scope.broker,
+                        account=scope.account,
+                        mode=scope.mode,
+                        trade_id=trade_id,
+                        payload=payload,
+                    )
+                )
+            else:
+                stored.payload = payload
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not persist strategy position fills")
+        raise
+    finally:
+        db_session.remove()
+
+
+def strategy_position_fills(scope: OrderScope) -> list[dict[str, Any]]:
+    """Read the durable fill evidence for one authenticated account scope."""
+    try:
+        rows = (
+            db_session.query(StrategyPositionFill)
+            .filter_by(
+                owner=scope.owner,
+                broker=scope.broker,
+                account=scope.account,
+                mode=scope.mode,
+            )
+            .order_by(StrategyPositionFill.id)
+            .all()
+        )
+        return [json.loads(row.payload) for row in rows]
+    finally:
+        db_session.remove()
+
+
+def persist_strategy_position_orders(scope: OrderScope, totals: dict[str, float]) -> None:
+    if not totals:
+        return
+    try:
+        for order_id, filled in totals.items():
+            stored = (
+                db_session.query(StrategyPositionOrder)
+                .filter_by(
+                    owner=scope.owner,
+                    broker=scope.broker,
+                    account=scope.account,
+                    mode=scope.mode,
+                    orderid=order_id,
+                )
+                .one_or_none()
+            )
+            if stored is None:
+                db_session.add(
+                    StrategyPositionOrder(
+                        owner=scope.owner,
+                        broker=scope.broker,
+                        account=scope.account,
+                        mode=scope.mode,
+                        orderid=order_id,
+                        filled_quantity=filled,
+                    )
+                )
+            else:
+                stored.filled_quantity = max(stored.filled_quantity, filled)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not persist strategy position order evidence")
+        raise
+    finally:
+        db_session.remove()
+
+
+def strategy_position_orders(scope: OrderScope, order_ids: list[str]) -> dict[str, float]:
+    if not order_ids:
+        return {}
+    try:
+        rows = (
+            db_session.query(StrategyPositionOrder)
+            .filter(
+                *_scope_filter(StrategyPositionOrder, scope),
+                StrategyPositionOrder.orderid.in_(order_ids),
+            )
+            .all()
+        )
+        return {row.orderid: row.filled_quantity for row in rows}
+    finally:
+        db_session.remove()
 
 
 @dataclass(frozen=True)
@@ -283,8 +449,11 @@ def _reserve_once(
         binding = (
             db_session.query(OrderPositionBinding)
             .filter_by(
-                owner=scope.owner, broker=scope.broker, account=legacy_account,
-                mode=scope.mode, position_ref=position_ref,
+                owner=scope.owner,
+                broker=scope.broker,
+                account=legacy_account,
+                mode=scope.mode,
+                position_ref=position_ref,
             )
             .one_or_none()
         )
@@ -320,8 +489,11 @@ def _reserve_once(
         existing = (
             db_session.query(OrderCorrelation)
             .filter_by(
-                owner=scope.owner, broker=scope.broker, account=legacy_account,
-                mode=scope.mode, client_order_id=client_order_id,
+                owner=scope.owner,
+                broker=scope.broker,
+                account=legacy_account,
+                mode=scope.mode,
+                client_order_id=client_order_id,
             )
             .one_or_none()
         )
@@ -367,8 +539,11 @@ def _classify_conflict(
         existing = (
             db_session.query(OrderCorrelation)
             .filter_by(
-                owner=scope.owner, broker=scope.broker, account=scope.legacy_account,
-                mode=scope.mode, client_order_id=client_order_id,
+                owner=scope.owner,
+                broker=scope.broker,
+                account=scope.legacy_account,
+                mode=scope.mode,
+                client_order_id=client_order_id,
             )
             .one_or_none()
         )
@@ -514,8 +689,12 @@ def load_correlation(
             row = (
                 db_session.query(OrderCorrelation)
                 .filter_by(
-                    owner=scope.owner, broker=scope.broker, account=scope.legacy_account,
-                    mode=scope.mode, position_ref=position_ref, client_order_id=client_order_id,
+                    owner=scope.owner,
+                    broker=scope.broker,
+                    account=scope.legacy_account,
+                    mode=scope.mode,
+                    position_ref=position_ref,
+                    client_order_id=client_order_id,
                 )
                 .one_or_none()
             )
@@ -528,9 +707,7 @@ def load_correlation(
         db_session.remove()
 
 
-def correlations_for_orders(
-    scope: OrderScope, order_ids: list[str]
-) -> dict[str, CorrelationView]:
+def correlations_for_orders(scope: OrderScope, order_ids: list[str]) -> dict[str, CorrelationView]:
     """Acknowledged and unresolved correlations for these broker order ids.
 
     Keyed by order id. Pending and rejected rows are not attributed onto a book.
@@ -563,7 +740,8 @@ def correlations_for_orders(
                 .all()
             )
             correlations.update(
-                (row.orderid, _view(row)) for row in legacy_rows
+                (row.orderid, _view(row))
+                for row in legacy_rows
                 if row.orderid and row.orderid not in correlations
             )
         return correlations
@@ -571,5 +749,23 @@ def correlations_for_orders(
         db_session.rollback()
         logger.exception("Could not read order correlations")
         return {}
+    finally:
+        db_session.remove()
+
+
+def correlations_for_strategy(scope: OrderScope, strategy: str) -> list[CorrelationView]:
+    """All known order identities for one strategy and authenticated account."""
+    try:
+        query = db_session.query(OrderCorrelation).filter_by(strategy=strategy)
+        rows = query.filter(*_scope_filter(OrderCorrelation, scope)).all()
+        if scope.legacy_account and scope.legacy_account != scope.account:
+            legacy_scope = replace(scope, account=scope.legacy_account)
+            known = {(row.position_ref, row.client_order_id) for row in rows}
+            rows.extend(
+                row
+                for row in query.filter(*_scope_filter(OrderCorrelation, legacy_scope))
+                if (row.position_ref, row.client_order_id) not in known
+            )
+        return [_view(row) for row in rows]
     finally:
         db_session.remove()

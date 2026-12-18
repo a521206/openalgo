@@ -205,6 +205,7 @@ def transform_order_data(orders):
             "product": order.get("product", ""),
             "orderid": order.get("order_id", ""),
             "order_status": order_status,
+            "filled_quantity": order.get("filled_quantity"),
             "timestamp": order.get("order_timestamp", ""),
         }
 

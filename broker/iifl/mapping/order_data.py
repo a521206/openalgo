@@ -146,6 +146,19 @@ def transform_order_data(orders):
         # Map order status
         order_status = order.get("OrderStatus", "")
         mapped_order_status = order_status_mapping.get(order_status, order_status)
+        filled_quantity = next(
+            (
+                order[field]
+                for field in (
+                    "OrderTradedQuantity",
+                    "CumulativeQuantity",
+                    "OrderFilledQuantity",
+                    "FilledQuantity",
+                )
+                if order.get(field) is not None
+            ),
+            None,
+        )
 
         transformed_order = {
             "symbol": order.get("TradingSymbol", ""),
@@ -158,6 +171,7 @@ def transform_order_data(orders):
             "product": order.get("ProductType", ""),
             "orderid": exact_order_id(order.get("AppOrderID")),
             "order_status": mapped_order_status,
+            "filled_quantity": filled_quantity,
             "timestamp": order.get("LastUpdateDateTime", ""),
         }
 

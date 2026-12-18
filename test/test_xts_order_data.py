@@ -77,6 +77,17 @@ def test_the_order_book_keeps_each_orders_own_id(broker):
     assert [row["orderid"] for row in rows] == IDS
 
 
+def test_iifl_order_book_preserves_cumulative_fill_quantity():
+    order = _order("101")
+    order["OrderStatus"] = "Filled"
+    order["OrderTradedQuantity"] = 30
+
+    [row] = _module("iifl").transform_order_data([order])
+
+    assert row["order_status"] == "complete"
+    assert row["filled_quantity"] == 30
+
+
 @pytest.mark.parametrize("broker", BROKERS)
 def test_the_trade_book_keeps_each_trades_own_id(broker):
     od = _module(broker)

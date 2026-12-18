@@ -529,9 +529,7 @@ def test_explicit_positive_fill_is_position_evidence_even_when_ack_id_was_not_pe
 def test_healthy_empty_broker_book_retains_a_prior_run_residual_owner():
     prior = "NIFTY28MAY2625000CE"
     rows = [
-        _position_order(
-            run_id=41, position_ref="prior-owner", symbol=prior, filled_qty=75
-        ),
+        _position_order(run_id=41, position_ref="prior-owner", symbol=prior, filled_qty=75),
         _position_order(
             run_id=41,
             position_ref="prior-owner",
@@ -553,7 +551,7 @@ def test_healthy_empty_broker_book_retains_a_prior_run_residual_owner():
                 "average_price": 100.0,
                 "ltp": None,
                 "pnl": None,
-                "source": "local/unreconciled",
+                "source": "strategy-owned",
                 "position_ref": "prior-owner",
                 "run_id": 41,
                 "leg_id": 1,
@@ -562,7 +560,7 @@ def test_healthy_empty_broker_book_retains_a_prior_run_residual_owner():
     ]
 
 
-def test_broker_overlay_keeps_omitted_prior_owner_beside_current_contract_truth():
+def test_owned_positions_stay_separate_from_current_account_contract_truth():
     prior = "NIFTY28MAY2625000CE"
     current = "NIFTY28MAY2626000CE"
     rows = [
@@ -594,14 +592,15 @@ def test_broker_overlay_keeps_omitted_prior_owner_beside_current_contract_truth(
 
     by_symbol = {row["symbol"]: row for row in result["data"]}
     assert set(by_symbol) == {prior, current}
-    assert by_symbol[current]["quantity"] == 7
-    assert by_symbol[current]["source"] == "broker"
+    assert by_symbol[current]["quantity"] == 25
+    assert by_symbol[current]["source"] == "strategy-owned"
     assert by_symbol[current]["position_ref"] == "current"
     assert by_symbol[prior]["quantity"] == 25
-    assert by_symbol[prior]["source"] == "local/unreconciled"
+    assert by_symbol[prior]["source"] == "strategy-owned"
+    assert result["account_positions"][0]["quantity"] == 7
 
 
-def test_shared_contract_keeps_each_local_owner_beside_the_broker_aggregate():
+def test_shared_contract_returns_each_owned_quantity_and_account_aggregate_separately():
     shared = "NIFTY28MAY2625000CE"
     rows = [
         _position_order(run_id=41, position_ref="owner-a", symbol=shared, filled_qty=25),
@@ -631,14 +630,15 @@ def test_shared_contract_keeps_each_local_owner_beside_the_broker_aggregate():
         result = views.strategy_positions(STRATEGY_ID, API_KEY, RUN_ID)
 
     assert [row["source"] for row in result["data"]] == [
-        "broker/shared",
-        "local/unreconciled",
-        "local/unreconciled",
+        "strategy-owned",
+        "strategy-owned",
     ]
-    assert {row.get("position_ref") for row in result["data"][1:]} == {
+    assert {row.get("position_ref") for row in result["data"]} == {
         "owner-a",
         "owner-b",
     }
+    assert result["data"][0]["quantity"] == result["data"][1]["quantity"] == 25
+    assert result["account_positions"][0]["quantity"] == 50
 
 
 # ---------------------------------------------------------------------------
@@ -691,11 +691,17 @@ def test_position_totals_are_re_summed_over_the_filtered_rows():
         result = views.strategy_positions(STRATEGY_ID, API_KEY)
 
     assert [row["symbol"] for row in result["data"]] == [CE, PE]
-    assert result["data"][1]["source"] == "local/unreconciled"
-    assert result["total_pnl"] == 787.5
-    assert result["total_unrealized_pnl"] == 700.0
-    assert result["total_today_realized_pnl"] == 87.5
-    assert result["total_pnl_today"] == 787.5
+    assert result["data"][1]["source"] == "strategy-owned"
+    assert result["total_pnl"] is None
+    assert result["total_unrealized_pnl"] is None
+    assert result["total_today_realized_pnl"] is None
+    assert result["total_pnl_today"] is None
+    assert result["account_totals"] == {
+        "total_pnl": 783.6,
+        "total_unrealized_pnl": 696.1,
+        "total_today_realized_pnl": 87.5,
+        "total_pnl_today": 783.6,
+    }
 
 
 def test_a_book_with_no_totals_does_not_grow_any():
@@ -704,7 +710,7 @@ def test_a_book_with_no_totals_does_not_grow_any():
     with a_store(), live_books():
         result = views.strategy_positions(STRATEGY_ID, API_KEY)
 
-    assert set(result) == set(global_positionbook())
+    assert set(result) == set(global_positionbook()) | {"account_positions"}
 
 
 # ---------------------------------------------------------------------------
@@ -736,9 +742,10 @@ def test_the_positions_envelope_has_the_same_keys_as_the_global_service():
     with a_store(), live_books():
         result = views.strategy_positions(STRATEGY_ID, API_KEY)
 
-    assert set(result) == set(reference)
-    assert set(reference["data"][0]).issubset(result["data"][0])
-    assert result["data"][0]["source"] == "broker"
+    assert set(result) == set(reference) | {"account_positions"}
+    assert "position_ref" in result["data"][0]
+    assert result["data"][0]["source"] == "strategy-owned"
+    assert result["account_positions"] == reference["data"]
 
 
 def test_a_sandbox_envelope_keeps_the_mode_marker_the_service_sent():

@@ -271,29 +271,38 @@ describe('broker book requests and cache ownership', () => {
             pnl: 0,
           },
         ],
+        account_positions: [
+          {
+            symbol: 'ACCOUNT',
+            exchange: 'NFO',
+            product: 'NRML',
+            quantity: 12,
+          },
+        ],
       },
     })
 
     const positions = await fetchStrategyPositions(7, 42)
 
-    expect(positions?.[0]).toMatchObject({
+    expect(positions?.strategyPositions[0]).toMatchObject({
       quantity: null,
       average_price: null,
       ltp: null,
       pnl: null,
     })
-    expect(positions?.[1]).toMatchObject({
+    expect(positions?.strategyPositions[1]).toMatchObject({
       quantity: null,
       average_price: null,
       ltp: null,
       pnl: null,
     })
-    expect(positions?.[2]).toMatchObject({
+    expect(positions?.strategyPositions[2]).toMatchObject({
       quantity: 0,
       average_price: 0,
       ltp: 0,
       pnl: 0,
     })
+    expect(positions?.accountPositions[0]).toMatchObject({ symbol: 'ACCOUNT', quantity: 12 })
   })
 
   it('isolates run cache entries and ignores a stale prior-run response', async () => {
@@ -520,7 +529,7 @@ describe('strategy Orderbook broker truth', () => {
   })
 })
 
-describe('strategy Positions broker truth', () => {
+describe('strategy Positions owned and account books', () => {
   it('uses the finalized run across Live and Positions after a stale checkpoint survives stop', async () => {
     const stoppedStrategy = {
       ...strategy,
@@ -860,7 +869,7 @@ describe('strategy Positions broker truth', () => {
       />
     )
 
-    expect(await screen.findByText(/broker did not answer/i)).toBeInTheDocument()
+    expect(await screen.findByText(/positions service did not answer/i)).toBeInTheDocument()
     const row = screen.getByText('NIFTY28MAY2625000CE').closest('tr')
     expect(row).not.toBeNull()
     expect(
@@ -917,7 +926,7 @@ describe('strategy Positions broker truth', () => {
       />
     )
 
-    expect(await screen.findByText(/broker did not answer/i)).toBeInTheDocument()
+    expect(await screen.findByText(/positions service did not answer/i)).toBeInTheDocument()
     const row = screen.getByText('NIFTY28MAY2625000CE').closest('tr')
     expect(row).not.toBeNull()
     expect(within(row as HTMLTableRowElement).getByText('long')).toBeInTheDocument()
@@ -926,8 +935,28 @@ describe('strategy Positions broker truth', () => {
     expect(within(row as HTMLTableRowElement).getByText('+500.00')).toBeInTheDocument()
   })
 
-  it('keeps a prior-run residual when the broker succeeds with an empty book', async () => {
-    rest.get.mockResolvedValue({ data: { status: 'success', data: [] } })
+  it('renders the server-owned prior-run residual from durable fills', async () => {
+    rest.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: [
+          {
+            symbol: 'NIFTY28MAY2625000CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            quantity: 25,
+            average_price: 100,
+            ltp: null,
+            pnl: null,
+            source: 'strategy-owned',
+            position_ref: 'position-1',
+            run_id: 41,
+            leg_id: 1,
+          },
+        ],
+        account_positions: [],
+      },
+    })
 
     renderWithQuery(
       <PositionsTab
@@ -959,18 +988,42 @@ describe('strategy Positions broker truth', () => {
       />
     )
 
-    const row = (await screen.findByText('NIFTY28MAY2625000CE')).closest('tr')
+    const row = (await screen.findByText('strategy-owned')).closest('tr')
     expect(row).not.toBeNull()
+    expect(within(row as HTMLTableRowElement).getByText('NIFTY28MAY2625000CE')).toBeInTheDocument()
     expect(within(row as HTMLTableRowElement).getByText('25')).toBeInTheDocument()
-    expect(within(row as HTMLTableRowElement).getByText('local/unreconciled')).toBeInTheDocument()
   })
 
-  it('keeps an omitted prior residual beside authoritative current broker quantity', async () => {
+  it('shows owned strategy quantity separately from the broker account quantity', async () => {
     const current = 'NIFTY28MAY2626000CE'
     rest.get.mockResolvedValue({
       data: {
         status: 'success',
         data: [
+          {
+            symbol: 'NIFTY28MAY2625000CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            quantity: 25,
+            average_price: 100,
+            ltp: null,
+            pnl: null,
+            source: 'strategy-owned',
+            position_ref: 'prior-owner',
+          },
+          {
+            symbol: current,
+            exchange: 'NFO',
+            product: 'NRML',
+            quantity: 25,
+            average_price: 123,
+            ltp: null,
+            pnl: null,
+            source: 'strategy-owned',
+            position_ref: 'current-owner',
+          },
+        ],
+        account_positions: [
           {
             symbol: current,
             exchange: 'NFO',
@@ -979,7 +1032,6 @@ describe('strategy Positions broker truth', () => {
             average_price: 123,
             ltp: 125,
             pnl: 14,
-            source: 'broker',
           },
         ],
       },
@@ -1005,18 +1057,18 @@ describe('strategy Positions broker truth', () => {
       />
     )
 
-    await screen.findByText('broker')
-    const currentRow = screen.getByText(current).closest('tr')
-    expect(within(currentRow as HTMLTableRowElement).getByText('7')).toBeInTheDocument()
-    expect(within(currentRow as HTMLTableRowElement).getByText('broker')).toBeInTheDocument()
+    await screen.findByText('Broker account positions')
+    const currentRow = screen.getAllByText(current, { selector: 'td' })[0].closest('tr')
+    expect(within(currentRow as HTMLTableRowElement).getByText('25')).toBeInTheDocument()
+    const accountRow = screen.getAllByText(current, { selector: 'td' })[1].closest('tr')
+    expect(accountRow).not.toBeNull()
+    expect(within(accountRow as HTMLTableRowElement).getByText('7')).toBeInTheDocument()
     const priorRow = screen.getByText('NIFTY28MAY2625000CE').closest('tr')
     expect(within(priorRow as HTMLTableRowElement).getByText('25')).toBeInTheDocument()
-    expect(
-      within(priorRow as HTMLTableRowElement).getByText('local/unreconciled')
-    ).toBeInTheDocument()
+    expect(within(priorRow as HTMLTableRowElement).getByText('strategy-owned')).toBeInTheDocument()
   })
 
-  it('labels shared broker aggregates and retained local owners explicitly', async () => {
+  it('shows shared strategy-owned rows beside the independent account aggregate', async () => {
     rest.get.mockResolvedValue({
       data: {
         status: 'success',
@@ -1025,11 +1077,12 @@ describe('strategy Positions broker truth', () => {
             symbol: 'SHARED',
             exchange: 'NFO',
             product: 'NRML',
-            quantity: 50,
+            quantity: 25,
             average_price: 100,
-            ltp: 101,
-            pnl: 50,
-            source: 'broker/shared',
+            ltp: null,
+            pnl: null,
+            source: 'strategy-owned',
+            position_ref: 'owner-a',
           },
           {
             symbol: 'SHARED',
@@ -1039,8 +1092,19 @@ describe('strategy Positions broker truth', () => {
             average_price: 100,
             ltp: null,
             pnl: null,
-            source: 'local/unreconciled',
-            position_ref: 'owner-a',
+            source: 'strategy-owned',
+            position_ref: 'owner-b',
+          },
+        ],
+        account_positions: [
+          {
+            symbol: 'SHARED',
+            exchange: 'NFO',
+            product: 'NRML',
+            quantity: 50,
+            average_price: 100,
+            ltp: 101,
+            pnl: 50,
           },
         ],
       },
@@ -1050,8 +1114,13 @@ describe('strategy Positions broker truth', () => {
       <PositionsTab strategy={strategy} live={live} orders={[]} runs={[]} loading={false} active />
     )
 
-    expect(await screen.findByText('broker/shared')).toBeInTheDocument()
-    expect(screen.getByText('local/unreconciled')).toBeInTheDocument()
+    expect(await screen.findByText('Broker account positions')).toBeInTheDocument()
+    expect(screen.getAllByText('strategy-owned')).toHaveLength(2)
+    const strategyRows = screen.getAllByText('SHARED', { selector: 'td' })
+    expect(strategyRows).toHaveLength(3)
+    expect(
+      screen.getByText('Account-wide net quantities, including activity outside this strategy.')
+    ).toBeInTheDocument()
   })
 })
 
@@ -1402,7 +1471,9 @@ describe('strategy exit action toasts describe proven state only', () => {
     await user.click(screen.getByRole('button', { name: 'Start sandbox' }))
 
     await waitFor(() =>
-      expect(rest.post).toHaveBeenCalledWith('/strategy/api/strategies/7/start', { mode: 'sandbox' })
+      expect(rest.post).toHaveBeenCalledWith('/strategy/api/strategies/7/start', {
+        mode: 'sandbox',
+      })
     )
     expect(toast.warning).toHaveBeenCalledWith(
       'Run started, but broker acknowledgement is pending. Check Events and Orders before relying on RMS.'

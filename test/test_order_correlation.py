@@ -51,6 +51,8 @@ from database import strategy_book_db as book  # noqa: E402
 from database.order_correlation_db import (  # noqa: E402
     OrderCorrelation,
     OrderPositionBinding,
+    StrategyPositionFill,
+    StrategyPositionOrder,
     ensure_order_correlation_tables,
 )
 from database.strategy_book_db import StrategyOrderTag, StrategyPosition  # noqa: E402
@@ -78,6 +80,7 @@ from services.order_correlation_service import (  # noqa: E402
 )
 from services.orderbook_service import get_orderbook_with_auth  # noqa: E402
 from services.place_order_service import place_order_with_auth  # noqa: E402
+from services.strategy_positions_service import get_strategy_positions  # noqa: E402
 from services.tradebook_service import get_tradebook_with_auth  # noqa: E402
 
 OWNER = "corr-test-user"
@@ -111,6 +114,12 @@ def correlation_db():
     book.db_session.rollback()
     corr.db_session.query(OrderCorrelation).filter_by(owner=OWNER).delete(synchronize_session=False)
     corr.db_session.query(OrderPositionBinding).filter_by(owner=OWNER).delete(
+        synchronize_session=False
+    )
+    corr.db_session.query(StrategyPositionFill).filter_by(owner=OWNER).delete(
+        synchronize_session=False
+    )
+    corr.db_session.query(StrategyPositionOrder).filter_by(owner=OWNER).delete(
         synchronize_session=False
     )
     corr.db_session.commit()
@@ -193,25 +202,43 @@ def test_order_with_wrong_openalgo_account_id_is_refused(monkeypatch):
 def test_stable_scope_replays_matching_legacy_account_correlation(correlation_db):
     legacy_scope = _scope(account="BROKER-ACCOUNT-1")
     stable_scope = OrderScope(
-        owner=OWNER, broker="zerodha", account="stable-account-id", mode="live",
+        owner=OWNER,
+        broker="zerodha",
+        account="stable-account-id",
+        mode="live",
         legacy_account="BROKER-ACCOUNT-1",
     )
     reserved = corr.reserve_client_order(
-        legacy_scope, strategy="Paper", position_ref="legacy-pos", client_order_id="legacy-client",
+        legacy_scope,
+        strategy="Paper",
+        position_ref="legacy-pos",
+        client_order_id="legacy-client",
     )
     assert reserved.kind == "reserved"
-    assert corr.store_outcome(
-        legacy_scope, position_ref="legacy-pos", client_order_id="legacy-client",
-        status=corr.STATUS_ACKNOWLEDGED, orderid="legacy-order",
-    ) == corr.STATUS_ACKNOWLEDGED
+    assert (
+        corr.store_outcome(
+            legacy_scope,
+            position_ref="legacy-pos",
+            client_order_id="legacy-client",
+            status=corr.STATUS_ACKNOWLEDGED,
+            orderid="legacy-order",
+        )
+        == corr.STATUS_ACKNOWLEDGED
+    )
 
     replay = corr.reserve_client_order(
-        stable_scope, strategy="Paper", position_ref="legacy-pos", client_order_id="legacy-client",
+        stable_scope,
+        strategy="Paper",
+        position_ref="legacy-pos",
+        client_order_id="legacy-client",
     )
 
     assert replay.kind == "replay"
     assert replay.view.orderid == "legacy-order"
-    assert corr.correlations_for_orders(stable_scope, ["legacy-order"])["legacy-order"].client_order_id == "legacy-client"
+    assert (
+        corr.correlations_for_orders(stable_scope, ["legacy-order"])["legacy-order"].client_order_id
+        == "legacy-client"
+    )
 
 
 def test_a_position_reference_requires_a_client_order_id():
@@ -367,12 +394,18 @@ def test_a_second_strategy_cannot_reuse_the_reference(correlation_db, monkeypatc
 
 def test_client_order_id_replay_is_scoped_to_account_not_position(correlation_db):
     scope = _scope()
-    assert corr.reserve_client_order(
-        scope, strategy="Paper", position_ref="first", client_order_id="local-id"
-    ).kind == "reserved"
-    assert corr.reserve_client_order(
-        scope, strategy="Paper", position_ref="second", client_order_id="local-id"
-    ).kind == "replay"
+    assert (
+        corr.reserve_client_order(
+            scope, strategy="Paper", position_ref="first", client_order_id="local-id"
+        ).kind
+        == "reserved"
+    )
+    assert (
+        corr.reserve_client_order(
+            scope, strategy="Paper", position_ref="second", client_order_id="local-id"
+        ).kind
+        == "replay"
+    )
 
 
 def test_definedge_and_iifl_tradebooks_keep_fill_identity_and_fields():
@@ -677,6 +710,256 @@ def test_orderbook_and_tradebook_attach_only_the_callers_mapping(correlation_db,
     assert order["client_order_id"] == "read-1"
     assert trade["strategy"] == "Paper"
     assert trade["tradeid"] == "T-1"
+
+
+def test_strategy_positions_keep_opposing_strategy_fills_separate(correlation_db, monkeypatch):
+    scope = _scope()
+    for strategy, pos_ref, client_id, order_id in (
+        ("Orderflow", "of-leg", "of-client", "OID-OF"),
+        ("Other", "other-leg", "other-client", "OID-OTHER"),
+    ):
+        corr.reserve_client_order(
+            scope,
+            strategy=strategy,
+            position_ref=pos_ref,
+            client_order_id=client_id,
+            symbol="NIFTY",
+            exchange="NFO",
+            product="NRML",
+        )
+        corr.store_outcome(
+            scope,
+            position_ref=pos_ref,
+            client_order_id=client_id,
+            status="acknowledged",
+            orderid=order_id,
+        )
+
+    trades = [
+        {
+            "tradeid": "T-OF",
+            "orderid": "OID-OF",
+            "symbol": "NIFTY",
+            "exchange": "NFO",
+            "product": "NRML",
+            "action": "BUY",
+            "quantity": 65,
+        },
+        {
+            "tradeid": "T-OTHER",
+            "orderid": "OID-OTHER",
+            "symbol": "NIFTY",
+            "exchange": "NFO",
+            "product": "NRML",
+            "action": "SELL",
+            "quantity": 65,
+        },
+    ]
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_session_identity_with_account_id",
+        lambda _key: ("token", "zerodha", "ACC1", "stable-account-id"),
+    )
+    monkeypatch.setattr("services.strategy_positions_service.scope_for", lambda *_a, **_k: scope)
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_tradebook_with_auth",
+        lambda *_a, **_k: (True, {"data": trades}, 200),
+    )
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_orderbook_with_auth",
+        lambda *_a, **_k: (
+            True,
+            {
+                "data": {
+                    "orders": [
+                        {
+                            "orderid": "OID-OF",
+                            "quantity": 65,
+                            "filledqty": 65,
+                            "order_status": "complete",
+                        },
+                        {
+                            "orderid": "OID-OTHER",
+                            "quantity": 65,
+                            "filledqty": 65,
+                            "order_status": "complete",
+                        },
+                    ]
+                }
+            },
+            200,
+        ),
+    )
+
+    ok, orderflow, _ = get_strategy_positions("test-key", "Orderflow")
+    trades.clear()  # The broker trade book has rolled over; persisted fills remain authoritative.
+    ok_peer, peer, _ = get_strategy_positions("test-key", "Other")
+
+    assert ok and ok_peer
+    assert orderflow["positions"][0]["quantity"] == 65
+    assert peer["positions"][0]["quantity"] == -65
+    assert orderflow["reconciliation_status"] == peer["reconciliation_status"] == "complete"
+
+
+@pytest.mark.parametrize(
+    ("side", "status", "expected_quantity", "expected_state"),
+    [
+        ("BUY", "open", 30, "incomplete"),
+        ("BUY", "cancelled", 30, "complete"),
+        ("BUY", "complete", 65, "complete"),
+        ("BOGUS", "complete", 65, "incomplete"),
+    ],
+)
+def test_strategy_positions_require_valid_terminal_fill_evidence(
+    correlation_db,
+    monkeypatch,
+    side,
+    status,
+    expected_quantity,
+    expected_state,
+):
+    scope = _scope()
+    corr.reserve_client_order(
+        scope,
+        strategy="Paper",
+        position_ref="owned-leg",
+        client_order_id="owned-client",
+        symbol="NIFTY",
+        exchange="NFO",
+        product="NRML",
+    )
+    corr.store_outcome(
+        scope,
+        position_ref="owned-leg",
+        client_order_id="owned-client",
+        status="acknowledged",
+        orderid="OID-OWNED",
+    )
+    trades = [
+        {
+            "tradeid": "T-OWNED",
+            "orderid": "OID-OWNED",
+            "symbol": "NIFTY",
+            "exchange": "NFO",
+            "product": "NRML",
+            "action": side,
+            "quantity": expected_quantity,
+        }
+    ]
+    orders = [
+        {
+            "orderid": "OID-OWNED",
+            "quantity": expected_quantity,
+            "filled_quantity": expected_quantity,
+            "order_status": status,
+        }
+    ]
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_session_identity_with_account_id",
+        lambda _key: ("token", "zerodha", "ACC1", "stable-account-id"),
+    )
+    monkeypatch.setattr("services.strategy_positions_service.scope_for", lambda *_a, **_k: scope)
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_tradebook_with_auth",
+        lambda *_a, **_k: (True, {"data": trades}, 200),
+    )
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_orderbook_with_auth",
+        lambda *_a, **_k: (True, {"data": {"orders": orders}}, 200),
+    )
+
+    if status == "complete" and side == "BUY":
+        orders[0].update(order_status="open", filled_quantity=30)
+        trades[0]["quantity"] = 30
+        assert (
+            get_strategy_positions("test-key", "Paper")[1]["reconciliation_status"] == "incomplete"
+        )
+        orders[0].update(order_status="complete", filled_quantity=65)
+        trades[:] = [{**trades[0], "tradeid": "T-REMAINDER", "quantity": 35}]
+
+    ok, report, _ = get_strategy_positions("test-key", "Paper")
+
+    assert ok
+    assert report["reconciliation_status"] == expected_state
+    if side == "BOGUS":
+        assert report["positions"] == []
+    else:
+        trades.clear()
+        orders.clear()
+        ok, rolled_over, _ = get_strategy_positions("test-key", "Paper")
+        assert ok
+        assert rolled_over["positions"][0]["quantity"] == expected_quantity
+        assert rolled_over["reconciliation_status"] == expected_state
+
+
+@pytest.mark.parametrize(
+    ("order_quantity", "trade_quantity", "requested_quantity"),
+    [(None, None, 65), (30, 65, 65), (30, 30, 65)],
+)
+def test_strategy_positions_rejects_missing_or_conflicting_cumulative_fill_evidence(
+    correlation_db,
+    monkeypatch,
+    order_quantity,
+    trade_quantity,
+    requested_quantity,
+):
+    scope = _scope()
+    corr.reserve_client_order(
+        scope,
+        strategy="Paper",
+        position_ref="owned-leg",
+        client_order_id="owned-client",
+        symbol="NIFTY",
+        exchange="NFO",
+        product="NRML",
+    )
+    corr.store_outcome(
+        scope,
+        position_ref="owned-leg",
+        client_order_id="owned-client",
+        status="acknowledged",
+        orderid="OID-OWNED",
+    )
+    orders = [{"orderid": "OID-OWNED", "quantity": requested_quantity, "order_status": "complete"}]
+    if order_quantity is not None:
+        orders[0]["filled_quantity"] = order_quantity
+    trades = (
+        []
+        if trade_quantity is None
+        else [
+            {
+                "tradeid": "T-OWNED",
+                "orderid": "OID-OWNED",
+                "symbol": "NIFTY",
+                "exchange": "NFO",
+                "product": "NRML",
+                "action": "BUY",
+                "quantity": trade_quantity,
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_session_identity_with_account_id",
+        lambda _key: ("token", "zerodha", "ACC1", "stable-account-id"),
+    )
+    monkeypatch.setattr("services.strategy_positions_service.scope_for", lambda *_a, **_k: scope)
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_tradebook_with_auth",
+        lambda *_a, **_k: (True, {"data": trades}, 200),
+    )
+    monkeypatch.setattr(
+        "services.strategy_positions_service.get_orderbook_with_auth",
+        lambda *_a, **_k: (True, {"data": {"orders": orders}}, 200),
+    )
+
+    ok, report, _ = get_strategy_positions("test-key", "Paper")
+
+    assert ok
+    assert report["reconciliation_status"] == "incomplete"
+    if trade_quantity is None:
+        assert report["positions"] == []
+    trades.clear()
+    orders.clear()
+    assert get_strategy_positions("test-key", "Paper")[1]["reconciliation_status"] == "incomplete"
 
 
 def test_book_correlation_uses_the_dispatch_session_snapshot(correlation_db, monkeypatch):

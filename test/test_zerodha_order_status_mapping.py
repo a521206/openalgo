@@ -41,6 +41,15 @@ def test_first_order_in_flight_has_a_status():
     assert transformed["order_status"] == "open"
 
 
+def test_order_book_preserves_cumulative_fill_quantity():
+    order = _order("COMPLETE")
+    order["filled_quantity"] = 30
+
+    [transformed] = transform_order_data([order])
+
+    assert transformed["filled_quantity"] == 30
+
+
 def test_rest_order_book_exposes_trigger_pending_as_actionable_open():
     orders = [_order("TRIGGER PENDING")]
     [transformed] = transform_order_data(orders)

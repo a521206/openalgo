@@ -1,24 +1,8 @@
 """Per-strategy orderbook, tradebook and positions for the Detail page.
 
-The Detail page shows what one strategy has done: the orders it placed, the
-trades that came back, and the contracts it is holding. All three are read from
-the platform's own global book services and then post-filtered down to this
-strategy, rather than being derived from the ``sm_strategy_order`` rows the
-engine writes.
-
-**Why go back to the broker at all.** The order rows are the engine's record of
-what it *asked for*. They are written before the broker answers and updated as
-order updates arrive, so they lag, and a fill or a cancellation whose update
-never reached us leaves them wrong. For money the broker is the authority. The
-order rows are used here for exactly one thing: deciding which of the broker's
-rows belong to this strategy.
-
-**Why the envelope is passed through unchanged.** Filtering happens inside the
-envelope the global service returned - same keys, same field names, same
-formatting - so the Detail page renders these with the same table components as
-the global /orderbook, /tradebook and /positions surfaces. The only values this
-module recomputes are the aggregates, because a global statistic over a
-filtered list is simply wrong.
+Orders and trades match broker rows by order ID. Strategy positions use the
+engine's recorded fills across runs. Broker positions and their P&L describe
+the account as a whole and are returned separately.
 
 **Mode is per run, not global.** As in ``order_dispatch``, a run chooses live or
 sandbox when it starts and two runs may disagree, so the book is chosen from the
@@ -30,23 +14,6 @@ an empty sandbox book the moment an operator switched analyzer mode on, and
 would hand a sandbox run the real broker's book when it was off - which is how a
 sandbox strategy ends up showing an empty book, or someone else's.
 
-**What the position view cannot promise.** A broker's position book is keyed by
-contract, not by order: a position row carries no order id to match against. The
-filter therefore uses the set of ``(symbol, exchange)`` this strategy actually
-traded, plus the strategy's product. That is a materially weaker guarantee than
-the orderbook's. If the same contract is also held from another source - a
-manual order, a second strategy, a TradingView webhook - the position row is
-*shared*, and its quantity and its P&L belong to all of them; there is nothing
-in the row that can divide it. So nothing returned by :func:`strategy_positions`
-is the strategy's own P&L. The aggregate a strategy reports comes from its own
-fills (the ``sm_strategy_order`` rows and the run checkpoint), never from a
-position row it may not exclusively own. The recomputed totals here are sums
-over the filtered position rows and carry the same caveat.
-
-**Resources.** Nothing here opens one. Every function composes services that
-already exist and reads through the shared ``database.strategy_module_db``
-session: no engine, session, thread, executor, HTTP client, socket or
-subprocess is created.
 """
 
 from __future__ import annotations
@@ -56,6 +23,7 @@ from typing import Any
 
 from database import strategy_module_db as store
 from services.strategy_module.order_dispatch import resolve_live_auth
+from services.strategy_position_projection import signed_fill_quantity
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -74,15 +42,12 @@ _DEFAULT_STATISTIC_KEYS = (
 # identically across them.
 _TRIGGER_PENDING_STATUSES = frozenset({"trigger pending", "trigger_pending", "trigger-pending"})
 
-# Position-book totals, and the per-row field each one sums. Only keys the
-# service actually returned are recomputed; the rest of the envelope is left
-# exactly as it came.
-_POSITION_TOTALS = {
-    "total_pnl": "pnl",
-    "total_pnl_today": "pnl",
-    "total_unrealized_pnl": "unrealized_pnl",
-    "total_today_realized_pnl": "today_realized_pnl",
-}
+_POSITION_TOTALS = (
+    "total_pnl",
+    "total_pnl_today",
+    "total_unrealized_pnl",
+    "total_today_realized_pnl",
+)
 
 # ---------------------------------------------------------------------------
 # Public views
@@ -172,18 +137,10 @@ def strategy_tradebook(strategy_id: int, api_key: str, run_id: int | None = None
 
 
 def strategy_positions(strategy_id: int, api_key: str, run_id: int | None = None) -> dict[str, Any]:
-    """The contracts this strategy traded, in the global positionbook's envelope.
+    """Return the strategy's owned positions and the separate account book.
 
-    Returns ``{"status": "success", "data": [...]}`` - the global positionbook
-    service's shape - narrowed to the ``(symbol, exchange)`` pairs this strategy
-    traded at the strategy's product. The sandbox book also carries
-    ``total_pnl``, ``total_unrealized_pnl``, ``total_today_realized_pnl``,
-    ``total_pnl_today`` and ``mode``; the totals are re-summed over the filtered
-    rows and the rest is passed through.
-
-    Read the module docstring before using any of it as the strategy's P&L: a
-    position row is per contract, so a contract also held from somewhere else
-    is shared and cannot be attributed to this strategy alone.
+    ``data`` is projected only from this strategy's durable fills. The broker's
+    account-wide rows are returned separately as ``account_positions``.
 
     Failures come back as ``{"status": "error", "message": ...}``.
     """
@@ -197,24 +154,20 @@ def strategy_positions(strategy_id: int, api_key: str, run_id: int | None = None
         product = _strategy_product(strategy_id)
         # The selected run owns the book mode, not the exposure boundary. A
         # prior run can still own a position after a newer run starts.
-        local_owners = _unresolved_position_owners(
-            _order_rows(strategy_id, None), product
-        )
+        local_owners = _unresolved_position_owners(_order_rows(strategy_id, None), product)
 
         ok, response = _fetch_positions(mode, api_key)
         if not ok:
             return _as_error(response, "Could not read the positions")
 
         payload = dict(response)
-        positions = _overlay_broker_positions(
-            _rows(payload.get("data")), local_owners, product
-        )
-        payload["data"] = positions
-        for key, field in _POSITION_TOTALS.items():
-            # Recomputed only where the service reported it, so the key set of
-            # the envelope is unchanged either way.
-            if key in payload:
-                payload[key] = round(sum(_number(row.get(field)) for row in positions), 2)
+        account_positions = _rows(payload.get("data"))
+        payload["account_positions"] = account_positions
+        payload["data"] = local_owners
+        account_totals = {key: payload[key] for key in _POSITION_TOTALS if key in payload}
+        if account_totals:
+            payload["account_totals"] = account_totals
+            payload.update(dict.fromkeys(account_totals))
         return payload
     except Exception:
         logger.exception("Could not build the positions for strategy %s", strategy_id)
@@ -276,42 +229,6 @@ def _broker_order_ids(rows: list[dict[str, Any]]) -> set[str]:
     return ids
 
 
-def _traded_contracts(rows: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    """The ``(symbol, exchange)`` pairs this strategy actually traded.
-
-    A complete order counts for legacy rows that predate fill-quantity capture.
-    For every other status only an explicit positive fill proves exposure: a
-    working order may already be partially filled and a rejection/cancellation
-    can apply only to its remainder.
-    """
-    contracts = set()
-    for row in rows:
-        status = _text(row.get("status")).lower()
-        raw_fill = row.get("filled_qty")
-        try:
-            fill_qty = float(raw_fill)
-            explicit_fill = math.isfinite(fill_qty) and fill_qty > 0
-        except (TypeError, ValueError):
-            explicit_fill = False
-        if not explicit_fill:
-            # A complete row with no fill quantity is a legacy record. Broker
-            # acknowledgement plus a positive requested quantity is the only
-            # safe fallback. Explicit zero/invalid fill evidence must win.
-            legacy_complete = (
-                raw_fill is None
-                and status == "complete"
-                and bool(_text(row.get("broker_order_id")))
-                and _number(row.get("qty")) > 0
-            )
-            if not legacy_complete:
-                continue
-        symbol = _text(row.get("symbol")).upper()
-        exchange = _text(row.get("exchange")).upper()
-        if symbol and exchange:
-            contracts.add((symbol, exchange))
-    return contracts
-
-
 def _filled_order_quantity(row: dict[str, Any]) -> int:
     status = _text(row.get("status")).lower()
     raw_fill = row.get("filled_qty")
@@ -346,16 +263,13 @@ def _position_contract_key(row: dict[str, Any], product: str) -> tuple[str, str,
     )
 
 
-def _unresolved_position_owners(
-    rows: list[dict[str, Any]], product: str
-) -> list[dict[str, Any]]:
+def _unresolved_position_owners(rows: list[dict[str, Any]], product: str) -> list[dict[str, Any]]:
     """Lifetime local residuals, kept separate by durable position owner."""
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     for row in rows:
-        quantity = _filled_order_quantity(row)
-        action = _text(row.get("action")).upper()
+        signed_quantity = signed_fill_quantity(row.get("action"), _filled_order_quantity(row))
         contract = _position_contract_key(row, product)
-        if quantity <= 0 or action not in {"BUY", "SELL"} or not all(contract[:2]):
+        if signed_quantity is None or not all(contract[:2]):
             continue
         position_ref = _text(row.get("position_ref")) or None
         owner_key = (
@@ -364,7 +278,7 @@ def _unresolved_position_owners(
             position_ref,
             *contract,
         )
-        groups.setdefault(owner_key, []).append({**row, "_filled_quantity": quantity})
+        groups.setdefault(owner_key, []).append({**row, "_signed_quantity": signed_quantity})
 
     residuals: list[dict[str, Any]] = []
     for owner_key, owner_rows in groups.items():
@@ -377,8 +291,9 @@ def _unresolved_position_owners(
             ),
         )
         for row in ordered:
-            side = 1 if _text(row.get("action")).upper() == "BUY" else -1
-            remaining = int(row["_filled_quantity"])
+            signed_quantity = row["_signed_quantity"]
+            side = 1 if signed_quantity > 0 else -1
+            remaining = int(abs(signed_quantity))
             while remaining > 0 and lots and lots[0]["side"] != side:
                 matched = min(remaining, lots[0]["quantity"])
                 lots[0]["quantity"] -= matched
@@ -414,7 +329,7 @@ def _unresolved_position_owners(
                 "average_price": average_price,
                 "ltp": None,
                 "pnl": None,
-                "source": "local/unreconciled",
+                "source": "strategy-owned",
                 "position_ref": position_ref,
                 "run_id": run_id,
                 "leg_id": leg_id,
@@ -434,48 +349,6 @@ def _unresolved_position_owners(
     )
 
 
-def _overlay_broker_positions(
-    broker_rows: list[dict[str, Any]],
-    local_owners: list[dict[str, Any]],
-    product: str,
-) -> list[dict[str, Any]]:
-    """Overlay attributable broker truth without erasing unmatched owners."""
-    owners_by_contract: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    for owner in local_owners:
-        owners_by_contract.setdefault(_position_contract_key(owner, product), []).append(owner)
-
-    result: list[dict[str, Any]] = []
-    matched_contracts: set[tuple[str, str, str]] = set()
-    for broker_row in broker_rows:
-        contract = _position_contract_key(broker_row, product)
-        owners = owners_by_contract.get(contract, [])
-        if not owners:
-            continue
-        row_product = _text(broker_row.get("product")).upper()
-        if product and row_product and row_product != product:
-            continue
-        matched_contracts.add(contract)
-        if len(owners) == 1:
-            owner = owners[0]
-            result.append(
-                {
-                    **broker_row,
-                    "source": "broker",
-                    "position_ref": owner.get("position_ref"),
-                    "run_id": owner.get("run_id"),
-                    "leg_id": owner.get("leg_id"),
-                }
-            )
-        else:
-            # One contract row cannot be divided across multiple durable owners.
-            result.append({**broker_row, "source": "broker/shared"})
-
-    for contract, owners in owners_by_contract.items():
-        if contract not in matched_contracts or len(owners) > 1:
-            result.extend(owners)
-    return result
-
-
 def _strategy_product(strategy_id: int) -> str:
     """The product this strategy trades, for the position filter.
 
@@ -491,22 +364,6 @@ def _strategy_product(strategy_id: int) -> str:
         logger.exception("Could not read the product for strategy %s", strategy_id)
         return ""
     return _text(getattr(row, "product", "")).upper() if row is not None else ""
-
-
-def _matches_contract(
-    position: dict[str, Any], contracts: set[tuple[str, str]], product: str
-) -> bool:
-    """Whether one position row is on a contract this strategy traded."""
-    symbol = _text(position.get("symbol")).upper()
-    exchange = _text(position.get("exchange")).upper()
-    if not symbol or not exchange:
-        return False
-    if (symbol, exchange) not in contracts:
-        return False
-    row_product = _text(position.get("product")).upper()
-    if product and row_product and row_product != product:
-        return False
-    return True
 
 
 # ---------------------------------------------------------------------------

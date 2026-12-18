@@ -57,9 +57,8 @@ export const strategyQueryKeys = {
   events: (id: number) => [...strategyQueryKeys.strategy(id), 'events'] as const,
   webhookEvents: (id: number) => [...strategyQueryKeys.strategy(id), 'webhook-events'] as const,
   checkpoints: (id: number) => [...strategyQueryKeys.strategy(id), 'checkpoints'] as const,
-  // The broker's own books, narrowed to this strategy. Keyed separately from
-  // the local order rows because they answer a different question: what the
-  // broker says happened, rather than what the engine asked for.
+  // Broker book evidence keyed separately from local order rows. Positions
+  // carry strategy-owned fills and account-wide positions as separate lists.
   brokerBook: (id: number, runId: number, book: string) =>
     [...strategyQueryKeys.strategy(id), 'broker-book', runId, book] as const,
 }
@@ -241,7 +240,7 @@ export async function listOrders(id: number, runId?: number): Promise<Order[]> {
 }
 
 /**
- * The broker's own view of one strategy, for the books tabs.
+ * Broker book evidence for the detail tabs.
  *
  * `rows` is the broker's answer when it gave one and null when it did not, so
  * a page can say which it is showing rather than quietly presenting derived
@@ -294,11 +293,9 @@ export function useBrokerBook<T>(
 /**
  * The three broker-backed books.
  *
- * These read the broker's own orderbook, tradebook and position book and
- * narrow them to this strategy, rather than deriving from the order rows the
- * engine wrote. The rows record what was asked for; the broker knows what
- * happened to it, and for money that difference is the whole point: a fill or
- * a cancellation whose update never arrived leaves the local rows wrong.
+ * Order and trade books are narrowed to this strategy. The positions response
+ * contains this strategy's owned fill projection separately from the broker's
+ * account-wide net position book.
  *
  * Each returns null rather than throwing when the broker refuses, so the page
  * can fall back to the derived view and say which one it is showing. One
@@ -312,6 +309,7 @@ export interface BrokerOrderbook {
 interface BrokerBookSuccessEnvelope {
   status: 'success'
   data?: unknown
+  account_positions?: unknown
 }
 
 interface BrokerBookErrorEnvelope {
@@ -386,7 +384,14 @@ function normalizeBrokerPosition(value: unknown): BrokerPosition | null {
     average_price: numberOrNull(row.average_price),
     ltp: numberOrNull(row.ltp),
     pnl: numberOrNull(row.pnl),
+    position_ref: typeof row.position_ref === 'string' ? row.position_ref : null,
   }
+}
+
+function normalizePositions(value: unknown): BrokerPosition[] {
+  return Array.isArray(value)
+    ? value.map(normalizeBrokerPosition).filter((row) => row !== null)
+    : []
 }
 
 async function readBook<T>(
@@ -451,21 +456,24 @@ export function fetchStrategyTradebook(
   )
 }
 
+export interface StrategyPositionsBook {
+  strategyPositions: BrokerPosition[]
+  accountPositions: BrokerPosition[]
+}
+
 export function fetchStrategyPositions(
   id: number,
   runId?: number,
   signal?: AbortSignal
-): Promise<BrokerPosition[] | null> {
+): Promise<StrategyPositionsBook | null> {
   return readBook(
     id,
     'positions',
     runId,
-    (payload) =>
-      Array.isArray(payload.data)
-        ? payload.data
-            .map(normalizeBrokerPosition)
-            .filter((row): row is BrokerPosition => row !== null)
-        : [],
+    (payload) => ({
+      strategyPositions: normalizePositions(payload.data),
+      accountPositions: normalizePositions(payload.account_positions),
+    }),
     signal
   )
 }

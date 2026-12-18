@@ -11,8 +11,8 @@ api = Api(
 )
 
 # Import namespaces
-from .analyzer import api as analyzer_ns
 from .account_identity import api as account_ns
+from .analyzer import api as analyzer_ns
 from .basket_order import api as basket_order_ns
 from .cancel_all_order import api as cancel_all_order_ns
 from .cancel_gtt_order import api as cancel_gtt_order_ns
@@ -55,6 +55,7 @@ from .sector_rotation import api as sector_rotation_ns
 from .sip import api as sip_ns
 from .split_order import api as split_order_ns
 from .strategy import api as strategy_ns
+from .strategypositions import api as strategy_positions_ns
 from .symbol import api as symbol_ns
 from .synthetic_future import api as synthetic_future_ns
 from .synthetic_future_order import api as synthetic_future_order_ns
@@ -118,3 +119,4 @@ api.add_namespace(modify_gtt_order_ns, path="/modifygttorder")
 api.add_namespace(cancel_gtt_order_ns, path="/cancelgttorder")
 api.add_namespace(gtt_orderbook_ns, path="/gttorderbook")
 api.add_namespace(strategy_ns, path="/strategy")
+api.add_namespace(strategy_positions_ns, path="/strategypositions")

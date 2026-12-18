@@ -853,32 +853,21 @@ export function PositionsTab({
     active
   )
 
-  // The broker's own position book when it answered, the derived view when it
-  // did not. The order rows record what the engine asked for; the broker knows
-  // what happened to it, and a fill or cancellation whose update never arrived
-  // leaves the local rows wrong. Realized-lifetime stays derived either way: a
-  // broker position row carries no history, and that column is strategy
-  // attribution rather than broker truth.
+  // Strategy quantities are owned-fill projections. The broker's net account
+  // book is retained separately because other activity can offset these rows.
   const positions = useMemo<
     (Omit<DerivedPosition, 'net_qty' | 'side'> & {
       net_qty: number | null
       side: DerivedPosition['side'] | null
-      source: 'broker' | 'broker/shared' | 'local/unreconciled'
+      source: 'local/unreconciled' | 'strategy-owned'
       position_ref?: string | null
     })[]
   >(() => {
     if (!broker.rows) {
       return derived.map((row) => ({ ...row, source: 'local/unreconciled' as const }))
     }
-    const realizedFor = new Map(
-      derived.map((row) => [
-        `${row.symbol}-${row.exchange}-${row.product}`,
-        row.realized_pnl_lifetime,
-      ])
-    )
-    const brokerPositions = broker.rows.map((row) => {
+    return broker.rows.strategyPositions.map((row) => {
       const quantity = row.quantity
-      const key = `${row.symbol}-${row.exchange}-${row.product}`
       const side: DerivedPosition['side'] | null =
         quantity === null ? null : quantity > 0 ? 'long' : quantity < 0 ? 'short' : 'flat'
       return {
@@ -890,21 +879,11 @@ export function PositionsTab({
         avg_entry_price: row.average_price,
         ltp: row.ltp,
         unrealized_pnl: row.pnl,
-        realized_pnl_lifetime: realizedFor.get(key) ?? null,
-        source: row.source ?? ('broker' as const),
+        realized_pnl_lifetime: null,
+        source: 'strategy-owned',
         position_ref: row.position_ref,
       }
     })
-    const coveredContracts = new Set(
-      broker.rows.map((row) => `${row.symbol}-${row.exchange}-${row.product}`)
-    )
-    const omittedResiduals = derived
-      .filter(
-        (row) =>
-          row.net_qty !== 0 && !coveredContracts.has(`${row.symbol}-${row.exchange}-${row.product}`)
-      )
-      .map((row) => ({ ...row, source: 'local/unreconciled' as const }))
-    return [...brokerPositions, ...omittedResiduals]
   }, [broker.rows, derived])
 
   const checkpoint = strategy.status === 'running' && live.runId === runId ? live.checkpoint : null
@@ -930,10 +909,10 @@ export function PositionsTab({
           <CardTitle>Strategy positions</CardTitle>
           <CardDescription>
             {broker.rows
-              ? 'Broker quantities are overlaid on every attributable unresolved owner across all runs. Rows marked local/unreconciled were omitted by the broker book or cannot be divided safely; broker/shared is the undivided contract aggregate.'
+              ? 'Quantities are derived from fills owned by this strategy. Broker account positions are shown separately and may include manual trades and other strategies.'
               : broker.unavailable
-                ? "The broker did not answer, so these are net positions derived from this strategy's filled orders."
-                : "Net positions derived from this strategy's filled orders."}
+                ? "The positions service did not answer, so these are net positions derived from this strategy's filled orders."
+                : "Strategy-owned positions are derived from this strategy's filled orders."}
             {runId !== null && (
               <>
                 {' '}
@@ -974,9 +953,7 @@ export function PositionsTab({
           {loading ? (
             <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
           ) : positions.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              No positions for the current run.
-            </p>
+            <p className="py-6 text-center text-sm text-muted-foreground">No strategy positions.</p>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -1061,6 +1038,57 @@ export function PositionsTab({
                   ))}
                 </TableBody>
               </Table>
+            </div>
+          )}
+
+          {broker.rows && (
+            <div className="mt-6 space-y-3 border-t pt-5">
+              <div>
+                <h3 className="text-sm font-semibold">Broker account positions</h3>
+                <p className="text-xs text-muted-foreground">
+                  Account-wide net quantities, including activity outside this strategy.
+                </p>
+              </div>
+              {broker.rows.accountPositions.length === 0 ? (
+                <p className="py-3 text-center text-sm text-muted-foreground">
+                  No positions in the broker account book.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Symbol</TableHead>
+                        <TableHead>Exchange</TableHead>
+                        <TableHead>Product</TableHead>
+                        <TableHead className="text-right">Account Net Qty</TableHead>
+                        <TableHead className="text-right">Avg Price</TableHead>
+                        <TableHead className="text-right">Unrealized P&L</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {broker.rows.accountPositions.map((position, index) => (
+                        <TableRow
+                          key={`account-${position.symbol}-${position.exchange}-${position.product}-${index}`}
+                        >
+                          <TableCell className="font-mono font-medium">{position.symbol}</TableCell>
+                          <TableCell className="font-mono text-xs">{position.exchange}</TableCell>
+                          <TableCell>{position.product}</TableCell>
+                          <TableCell className="text-right font-mono">
+                            {brokerNumber(position.quantity, 0)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono">
+                            {brokerNumber(position.average_price)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono">
+                            {position.pnl === null ? 'Unavailable' : formatPnl(position.pnl)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </div>
           )}
         </CardContent>
