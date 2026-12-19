@@ -15,10 +15,35 @@ the last test pins that a busy refusal cannot even be produced there.
 
 from __future__ import annotations
 
+import sys
 import types
 from datetime import datetime
+from pathlib import Path
 
 import pytest
+
+# The root conftest installs dependency and service MagicMocks before collection.
+# These tests exercise the real services, so replace only the mocks that poison
+# their import chains, matching the isolation used by test_order_correlation.py.
+if not hasattr(sys.modules.get("cryptography"), "__path__"):
+    for _name in [
+        key
+        for key in list(sys.modules)
+        if key in {"argon2", "cryptography"}
+        or key.startswith("argon2.")
+        or key.startswith("cryptography.")
+    ]:
+        del sys.modules[_name]
+import argon2.exceptions  # noqa: E402,F401
+import cryptography.fernet  # noqa: E402,F401
+import cryptography.hazmat.primitives  # noqa: E402,F401
+
+import database  # noqa: E402
+
+for _name in ("services.option_symbol_service", "services.quotes_service"):
+    sys.modules.pop(_name, None)
+if hasattr(sys.modules.get("services"), "quotes_service"):
+    delattr(sys.modules["services"], "quotes_service")
 
 import database.settings_db as settings_db
 from services import (
@@ -215,6 +240,7 @@ def _chain_symbols(base, expiry, strikes_with_labels, exchange):
 @pytest.fixture
 def chain_stubs(monkeypatch):
     oc = option_chain_service
+    monkeypatch.setattr(oc, "parse_underlying_symbol", lambda underlying: (underlying, None))
     monkeypatch.setattr(
         oc, "get_quotes", lambda **k: (True, {"data": {"ltp": 24010.0, "prev_close": 0}}, 200)
     )
@@ -324,6 +350,12 @@ def test_ticker_history_refused_as_busy_is_a_429(monkeypatch, fmt):
 
     from flask import Flask
 
+    # Import the endpoint without running restx_api.__init__, which registers
+    # unrelated resources and imports Telegram's crypto/database stack.
+    package = types.ModuleType("restx_api")
+    package.__path__ = [str(Path(__file__).resolve().parents[1] / "restx_api")]
+    monkeypatch.setitem(sys.modules, "restx_api", package)
+    sys.modules.pop("restx_api.ticker", None)
     from restx_api import ticker
 
     monkeypatch.setattr(ticker, "get_auth_token_broker", lambda key: ("tok", "zerodha"))
