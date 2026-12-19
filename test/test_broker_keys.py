@@ -1001,6 +1001,36 @@ def test_a_started_login_completes_once(stores, environment, completed):
     )
 
 
+def test_zerodha_login_persists_returned_user_id(stores, environment, monkeypatch):
+    environment.write(ENV_ZERODHA)
+    persisted = {}
+
+    def capture_success(auth_token, username, broker, **kwargs):
+        from flask import g
+
+        persisted.update(auth_token=auth_token, username=username, broker=broker, **kwargs)
+        g.broker_login_completed = True
+        return "logged in"
+
+    monkeypatch.setattr(brlogin, "handle_auth_success", capture_success)
+    app = _app()
+    app.broker_auth_functions = {"zerodha_auth": lambda code: ("access", "stable-user", None)}
+    client = _signed_in(app)
+    url = client.post("/auth/broker/login", json={"broker": "zerodha"}).get_json()["url"]
+    state = url.rsplit("state=", 1)[1]
+
+    response = client.get(f"/zerodha/callback?request_token=ok&state={state}")
+
+    assert response.get_data(as_text=True) == "logged in"
+    assert persisted == {
+        "auth_token": "zkey123:access",
+        "username": USER,
+        "broker": "zerodha",
+        "feed_token": None,
+        "user_id": "stable-user",
+    }
+
+
 def test_the_callback_runs_with_the_saved_keys(stores, environment, completed):
     environment.write(ENV_ZERODHA)
     _save_fyers()

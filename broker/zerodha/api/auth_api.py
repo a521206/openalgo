@@ -37,12 +37,14 @@ def authenticate_broker(request_token):
             response.raise_for_status()  # Raises an exception for 4XX/5XX responses
 
             response_data = response.json()
-            if "data" in response_data and "access_token" in response_data["data"]:
+            response_body = response_data.get("data", {})
+            if response_body.get("access_token"):
                 # Access token found in response data
-                return response_data["data"]["access_token"], None
+                return response_body["access_token"], response_body.get("user_id"), None
             else:
                 # Access token not present in the response
                 return (
+                    None,
                     None,
                     "Authentication succeeded but no access token was returned. Please check the response.",
                 )
@@ -57,7 +59,7 @@ def authenticate_broker(request_token):
             except Exception:
                 pass
 
-            return None, f"API error: {error_message}"
+            return None, None, f"API error: {error_message}"
     except Exception as e:
         # Exception handling
-        return None, f"An exception occurred: {str(e)}"
+        return None, None, f"An exception occurred: {str(e)}"

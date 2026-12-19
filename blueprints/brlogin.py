@@ -1281,7 +1281,11 @@ def _broker_callback(broker, para=None):
     else:
         code = request.args.get("code") or request.args.get("request_token")
         logger.debug("Generic broker - callback code present: %s", bool(code))
-        auth_token, error_message = auth_function(code)
+        auth_result = auth_function(code)
+        if broker == "zerodha" and len(auth_result) == 3:
+            auth_token, user_id, error_message = auth_result
+        else:
+            auth_token, error_message = auth_result
         forward_url = "broker.html"
 
     if auth_token:
@@ -1298,7 +1302,7 @@ def _broker_callback(broker, para=None):
             auth_token = f"{auth_token}"
 
         # For brokers that have user_id and feed_token from authenticate_broker
-        if broker in ["angel", "compositedge", "pocketful", "definedge", "dhan", "motilal", "rmoney", "iiflcapital", "nuvama"]:
+        if broker in ["angel", "compositedge", "pocketful", "definedge", "dhan", "motilal", "rmoney", "iiflcapital", "nuvama", "zerodha"]:
             # For OAuth brokers, handle missing session user
             if broker in ("compositedge", "rmoney", "iiflcapital") and "user" not in session:
                 # Get the admin user from the database
